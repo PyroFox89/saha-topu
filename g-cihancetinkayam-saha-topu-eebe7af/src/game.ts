@@ -1,4 +1,5 @@
 import { thinkBot, thinkKeeper } from "./bot.ts";
+import { playBounceSound, playGoalSound, playKickSound, playNetSound, setSoundEnabled, soundEnabled, stopCrowd, unlockAudio, updateCrowd } from "./audio.ts";
 import { connectGame, type GameLink, type NetMessage } from "./net.ts";
 
 type Vec = { x: number; y: number };
@@ -92,6 +93,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
   const btnSprint = must<HTMLButtonElement>("#btn-sprint");
   const shotMeter = must("#shot-meter");
   const sprintMeter = must("#sprint-meter");
+  const soundToggle = must<HTMLInputElement>("#sound-toggle-menu");
   const btnRemoveBot = must<HTMLButtonElement>("#btn-remove-bot");
   const btnRemoveKeepers = must<HTMLButtonElement>("#btn-remove-keepers");
   const botToggle = must<HTMLInputElement>("#bot-toggle");
@@ -191,9 +193,9 @@ export function startGame(canvas: HTMLCanvasElement): void {
   updateHud();
 
   window.addEventListener("resize", resize);
-  window.addEventListener("pointerdown", unlockKickAudio);
+  window.addEventListener("pointerdown", unlockAudio);
   window.addEventListener("keydown", (event) => {
-    unlockKickAudio();
+    unlockAudio();
     keys.add(event.key.toLowerCase());
     if (["arrowup", "arrowdown", "arrowleft", "arrowright", " ", "shift"].includes(event.key.toLowerCase())) {
       event.preventDefault();
@@ -219,6 +221,8 @@ export function startGame(canvas: HTMLCanvasElement): void {
     if (event.button === 0 && shotHeld) releaseShot();
   });
 
+  soundToggle.checked = soundEnabled();
+  soundToggle.addEventListener("change", () => setSoundEnabled(soundToggle.checked));
   teamHomeBtn.addEventListener("click", () => selectTeam("home"));
   teamAwayBtn.addEventListener("click", () => selectTeam("away"));
   for (const button of document.querySelectorAll<HTMLButtonElement>(".mode-pick")) {
@@ -503,6 +507,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
     awayScore = data.awayScore;
     timeLeft = data.timeLeft;
     state = data.state;
+    if (state === "goal" && oldState !== "goal") playGoalSound();
     banner = data.scored ? (data.scored === myTeam ? "Gol!" : "Gol yedin") : data.banner;
     bannerTimer = data.bannerTimer;
     if (data.fx) {
@@ -511,7 +516,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
         lastFx = key;
         if (data.fx === "kick") playKickSound(data.fxPower || 0.4);
         else if (data.fx === "bounce") playBounceSound(data.fxPower || 0.4);
-        else playNetSound();
+        else netImpact(data.fxPower || 1);
       }
     }
     keepersEnabled = data.keepersEnabled;
@@ -582,6 +587,8 @@ export function startGame(canvas: HTMLCanvasElement): void {
     }
     if (steps === 4) stepCarry = 0;
     draw();
+    if (state === "menu" || state === "ended") stopCrowd();
+    else updateCrowd();
     requestAnimationFrame(loop);
   }
 
@@ -1077,7 +1084,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
     if (!netGoal && (hitBack || netGoalTimer > 0.7)) {
       netGoal = side;
       netGoalTimer = 0;
-      playNetSound();
+      netImpact(1);
     }
     if (netGoal) {
       netGoalTimer += dt;
@@ -1099,6 +1106,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
 
   function onGoal(text: string): void {
     state = "goal";
+    playGoalSound();
     goalTimer = 0.9;
     banner = text;
     bannerTimer = 1.5;
@@ -1302,6 +1310,9 @@ export function startGame(canvas: HTMLCanvasElement): void {
     drawPitch();
     drawBall();
     for (const actor of liveActors()) drawActor(actor);
+    // Kaleler en son çizilir; içine giren top filenin arkasında görünür.
+    drawGoal(true);
+    drawGoal(false);
     ctx.restore();
     drawBanner();
     if (online) {
@@ -1440,47 +1451,114 @@ export function startGame(canvas: HTMLCanvasElement): void {
     ctx.fill();
     ctx.strokeRect(PITCH.margin, (PITCH.h - 336 * pitchScale) / 2, 236 * pitchScale, 336 * pitchScale);
     ctx.strokeRect(PITCH.w - PITCH.margin - 236 * pitchScale, (PITCH.h - 336 * pitchScale) / 2, 236 * pitchScale, 336 * pitchScale);
-    drawGoal(PITCH.margin - PITCH.goalD, true);
-    drawGoal(PITCH.w - PITCH.margin, false);
+    drawGoalFloor(true);
+    drawGoalFloor(false);
   }
 
-  function drawGoal(x: number, left: boolean): void {
+  function drawGoalFloor(left: boolean): void {
+    const x = left ? PITCH.margin - PITCH.goalD : PITCH.w - PITCH.margin;
     const y = (PITCH.h - PITCH.goalW) / 2;
-    const net = left ? leftNet : rightNet;
-    ctx.fillStyle = "rgba(8, 20, 12, 0.28)";
+    ctx.fillStyle = "rgba(4, 14, 8, 0.38)";
     ctx.fillRect(x, y, PITCH.goalD, PITCH.goalW);
-    ctx.strokeStyle = "rgba(244,247,242,0.55)";
-    ctx.lineWidth = 1.4;
+  }
+
+  // 2.5D: z yüksekliği ekranda yukarı kayar ve kameraya göre hafifçe büyür.
+  function project(x: number, y: number, z: number): Vec {
+    const box = visibleRect();
+    const cx = (box.left + box.right) / 2;
+    const cy = (box.top + box.bottom) / 2;
+    const k = 1 + z / (900 * pitchScale);
+    return { x: cx + (x - cx) * k, y: cy + (y - cy) * k - z * 0.75 };
+  }
+
+  function strokeGrid(grid: Vec[][]): void {
     ctx.beginPath();
-    for (let row = 0; row <= NET_ROWS; row += 1) {
-      for (let col = 0; col <= NET_COLS; col += 1) {
-        const node = net[row * (NET_COLS + 1) + col];
-        if (col === 0) ctx.moveTo(node.x, node.y);
-        else ctx.lineTo(node.x, node.y);
-      }
+    for (const line of grid) {
+      line.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
     }
-    for (let col = 0; col <= NET_COLS; col += 1) {
-      for (let row = 0; row <= NET_ROWS; row += 1) {
-        const node = net[row * (NET_COLS + 1) + col];
-        if (row === 0) ctx.moveTo(node.x, node.y);
-        else ctx.lineTo(node.x, node.y);
-      }
+    for (let i = 0; i < grid[0].length; i += 1) {
+      grid.forEach((line, j) => (j === 0 ? ctx.moveTo(line[i].x, line[i].y) : ctx.lineTo(line[i].x, line[i].y)));
     }
     ctx.stroke();
-    ctx.strokeStyle = "#f4f7f2";
-    ctx.lineWidth = 5;
+  }
+
+  function fillFace(grid: Vec[][], color: string): void {
+    const first = grid[0];
+    const last = grid[grid.length - 1];
     ctx.beginPath();
-    ctx.moveTo(left ? PITCH.margin : PITCH.w - PITCH.margin, y);
-    ctx.lineTo(left ? PITCH.margin - PITCH.goalD : PITCH.w - PITCH.margin + PITCH.goalD, y);
-    ctx.lineTo(left ? PITCH.margin - PITCH.goalD : PITCH.w - PITCH.margin + PITCH.goalD, y + PITCH.goalW);
-    ctx.lineTo(left ? PITCH.margin : PITCH.w - PITCH.margin, y + PITCH.goalW);
-    ctx.stroke();
-    ctx.fillStyle = "#f4f7f2";
-    const postX = left ? PITCH.margin : PITCH.w - PITCH.margin;
-    ctx.beginPath();
-    ctx.arc(postX, y, 6, 0, Math.PI * 2);
-    ctx.arc(postX, y + PITCH.goalW, 6, 0, Math.PI * 2);
+    for (const p of first) ctx.lineTo(p.x, p.y);
+    for (const line of grid) ctx.lineTo(line[line.length - 1].x, line[line.length - 1].y);
+    for (let i = last.length - 1; i >= 0; i -= 1) ctx.lineTo(last[i].x, last[i].y);
+    for (let j = grid.length - 1; j >= 0; j -= 1) ctx.lineTo(grid[j][0].x, grid[j][0].y);
+    ctx.fillStyle = color;
     ctx.fill();
+    strokeGrid(grid);
+  }
+
+  function drawGoal(left: boolean): void {
+    const net = left ? leftNet : rightNet;
+    const mouthX = left ? PITCH.margin : PITCH.w - PITCH.margin;
+    const top = (PITCH.h - PITCH.goalW) / 2;
+    const bot = top + PITCH.goalW;
+    const front = 135 * pitchScale;
+    const back = 88 * pitchScale;
+    const levels = 6;
+    const heightAt = (col: number) => front + (back - front) * (col / NET_COLS);
+    const nodeAt = (row: number, col: number) => net[row * (NET_COLS + 1) + col];
+
+    // Filenin fiziği yerdeki düğümlerden gelir; yükseklikte ortası en çok şişer.
+    const point = (row: number, col: number, level: number): Vec => {
+      const node = nodeAt(row, col);
+      const t = level / levels;
+      const bulge = (0.5 + Math.sin(Math.PI * t) * 1.3) * (col / NET_COLS);
+      const dx = (node.x - node.restX) * bulge;
+      const dy = (node.y - node.restY) * bulge;
+      const sag = Math.sin(Math.PI * (col / NET_COLS)) * 8 * pitchScale * t;
+      return project(node.restX + dx, node.restY + dy, heightAt(col) * t - sag);
+    };
+
+    const backFace: Vec[][] = [];
+    for (let row = 0; row <= NET_ROWS; row += 1) {
+      backFace.push(Array.from({ length: levels + 1 }, (_, level) => point(row, NET_COLS, level)));
+    }
+    const side = (row: number): Vec[][] => Array.from({ length: NET_COLS + 1 }, (_, col) =>
+      Array.from({ length: levels + 1 }, (_, level) => point(row, col, level)));
+    const roof: Vec[][] = [];
+    for (let row = 0; row <= NET_ROWS; row += 1) {
+      roof.push(Array.from({ length: NET_COLS + 1 }, (_, col) => point(row, col, levels)));
+    }
+
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.lineWidth = 1.3 * pitchScale;
+    ctx.strokeStyle = "rgba(244,247,242,0.72)";
+    fillFace(backFace, "rgba(8,18,14,0.55)");
+    fillFace(side(0), "rgba(8,18,14,0.38)");
+    fillFace(side(NET_ROWS), "rgba(8,18,14,0.34)");
+    ctx.strokeStyle = "rgba(244,247,242,0.55)";
+    fillFace(roof, "rgba(8,18,14,0.22)");
+
+    const line = (points: Vec[], width: number, color: string) => {
+      ctx.beginPath();
+      for (const p of points) ctx.lineTo(p.x, p.y);
+      ctx.lineWidth = width * pitchScale;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    };
+    const backTop = roof.map((r) => r[NET_COLS]);
+    line(backTop, 4, "#aeb8b2");
+    for (const y of [top, bot]) {
+      const row = y === top ? 0 : NET_ROWS;
+      const backX = nodeAt(row, NET_COLS).restX;
+      line([project(backX, y, 0), project(backX, y, back)], 4, "#aeb8b2");
+      line([project(mouthX, y, front), project(backX, y, back)], 4, "#c9d1cc");
+      line([project(mouthX, y, 0), project(backX, y, 0)], 4, "#c9d1cc");
+    }
+    const frame = [project(mouthX, top, 0), project(mouthX, top, front), project(mouthX, bot, front), project(mouthX, bot, 0)];
+    line(frame, 12, "#8d9891");
+    line(frame, 7, "#ffffff");
+    ctx.lineCap = "butt";
+    ctx.lineJoin = "miter";
   }
 
   function makeNet(left: boolean): NetNode[] {
@@ -1563,6 +1641,19 @@ export function startGame(canvas: HTMLCanvasElement): void {
     if (!b.pinned) {
       b.x -= nx * pull;
       b.y -= ny * pull;
+    }
+  }
+
+  // Gol anında file sesi çıkar ve filenin arkası geriye savrulur.
+  function netImpact(power: number): void {
+    playNetSound();
+    const left = ball.x < PITCH.w / 2;
+    const net = left ? leftNet : rightNet;
+    for (const node of net) {
+      if (node.pinned) continue;
+      const near = Math.max(0, 1 - Math.abs(node.restY - ball.y) / (PITCH.goalW * 0.5));
+      const depth = Math.abs(node.restX - (left ? PITCH.margin : PITCH.w - PITCH.margin)) / PITCH.goalD;
+      node.vx += (left ? -1 : 1) * 260 * pitchScale * power * near * depth;
     }
   }
 
@@ -1886,90 +1977,6 @@ function place(actor: Actor, x: number, y: number, facing: number): void {
   actor.facing = facing;
   actor.kickCooldown = 0;
   actor.jump = 0;
-}
-
-let kickAudio: AudioContext | null = null;
-
-function unlockKickAudio(): void {
-  if (!kickAudio) kickAudio = new AudioContext();
-  if (kickAudio.state === "suspended") void kickAudio.resume();
-}
-
-function playKickSound(strength = 1): void {
-  unlockKickAudio();
-  const audio = kickAudio;
-  if (!audio) return;
-  const now = audio.currentTime;
-  const level = Math.max(0.25, Math.min(1, strength));
-  const thump = audio.createOscillator();
-  const thumpGain = audio.createGain();
-  thump.type = "sine";
-  thump.frequency.setValueAtTime(160, now);
-  thump.frequency.exponentialRampToValueAtTime(55, now + 0.12);
-  thumpGain.gain.setValueAtTime(0.0001, now);
-  thumpGain.gain.exponentialRampToValueAtTime(0.55 * level, now + 0.008);
-  thumpGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
-  thump.connect(thumpGain);
-  thumpGain.connect(audio.destination);
-  thump.start(now);
-  thump.stop(now + 0.18);
-
-  const noise = audio.createBuffer(1, Math.floor(audio.sampleRate * 0.06), audio.sampleRate);
-  const data = noise.getChannelData(0);
-  for (let i = 0; i < data.length; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
-  const hit = audio.createBufferSource();
-  const hitFilter = audio.createBiquadFilter();
-  const hitGain = audio.createGain();
-  hit.buffer = noise;
-  hitFilter.type = "bandpass";
-  hitFilter.frequency.value = 900;
-  hitGain.gain.setValueAtTime(0.28 * level, now);
-  hitGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
-  hit.connect(hitFilter);
-  hitFilter.connect(hitGain);
-  hitGain.connect(audio.destination);
-  hit.start(now);
-}
-
-function playBounceSound(strength: number): void {
-  unlockKickAudio();
-  const audio = kickAudio;
-  if (!audio) return;
-  const now = audio.currentTime;
-  const click = audio.createOscillator();
-  const gain = audio.createGain();
-  click.type = "triangle";
-  click.frequency.setValueAtTime(420, now);
-  click.frequency.exponentialRampToValueAtTime(180, now + 0.08);
-  gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.exponentialRampToValueAtTime(0.22 * Math.max(0.3, strength), now + 0.006);
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
-  click.connect(gain);
-  gain.connect(audio.destination);
-  click.start(now);
-  click.stop(now + 0.1);
-}
-
-function playNetSound(): void {
-  unlockKickAudio();
-  const audio = kickAudio;
-  if (!audio) return;
-  const now = audio.currentTime;
-  const noise = audio.createBuffer(1, Math.floor(audio.sampleRate * 0.12), audio.sampleRate);
-  const data = noise.getChannelData(0);
-  for (let i = 0; i < data.length; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
-  const src = audio.createBufferSource();
-  const filter = audio.createBiquadFilter();
-  const gain = audio.createGain();
-  src.buffer = noise;
-  filter.type = "lowpass";
-  filter.frequency.value = 700;
-  gain.gain.setValueAtTime(0.24, now);
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
-  src.connect(filter);
-  filter.connect(gain);
-  gain.connect(audio.destination);
-  src.start(now);
 }
 
 function clamp(value: number, min: number, max: number): number {
