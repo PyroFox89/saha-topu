@@ -817,12 +817,17 @@ export function startGame(canvas: HTMLCanvasElement): void {
 
   // Online'da top gecikmeli geldiği için çizimde oyuncuların içine girmesini engeller.
   function keepBallOutside(): void {
+    const snap = guestSnaps[guestSnaps.length - 1];
+    if (!snap) return;
     for (const actor of liveActors()) {
-      const dx = ball.x - actor.x;
-      const dy = ball.y - actor.y;
-      const dist = Math.hypot(dx, dy);
       const min = actor.r + ball.r;
-      if (dist >= min) continue;
+      if (Math.hypot(ball.x - actor.x, ball.y - actor.y) >= min) continue;
+      // Topu, sunucuda oyuncunun hangi tarafındaysa o tarafta tut.
+      const server = snap.actors[actors.indexOf(actor)];
+      if (!server) continue;
+      const dx = snap.ball.x - server.x;
+      const dy = snap.ball.y - server.y;
+      const dist = Math.hypot(dx, dy);
       const nx = dist > 0.01 ? dx / dist : Math.cos(actor.facing);
       const ny = dist > 0.01 ? dy / dist : Math.sin(actor.facing);
       ball.x = actor.x + nx * min;
