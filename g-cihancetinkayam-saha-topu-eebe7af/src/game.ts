@@ -603,9 +603,8 @@ export function startGame(canvas: HTMLCanvasElement): void {
       else sprint = Math.min(1, sprint + dt * 0.38);
       showSprint(Math.round(sprint * 100));
       sendInput();
-      predictGuest(dt);
-      smoothGuest(dt);
-      keepBallOutside();
+      smoothGuest();
+      hitNets();
       return;
     }
 
@@ -747,21 +746,9 @@ export function startGame(canvas: HTMLCanvasElement): void {
     });
   }
 
-  function predictGuest(dt: number): void {
-    if (state !== "play") return;
-    const actor = me();
-    const axis = readMoveAxis();
-    const sprinting = sprintHeld && sprint > 0.02;
-    accelerate(actor, axis.x, axis.y, pace(sprinting ? SPRINT_MAX : PLAYER_MAX), dt);
-    if (axis.x !== 0 || axis.y !== 0) actor.facing = Math.atan2(axis.y, axis.x);
-    actor.kickCooldown = Math.max(0, actor.kickCooldown - dt);
-    integrate(actor, dt);
-    hitNets();
-  }
-
-  function smoothGuest(dt: number): void {
+  function smoothGuest(): void {
     if (guestSnaps.length === 0) return;
-    const renderAt = performance.now() - 100;
+    const renderAt = performance.now() - 70;
     let older = guestSnaps[0];
     let newer = guestSnaps[guestSnaps.length - 1];
     for (let i = 1; i < guestSnaps.length; i += 1) {
@@ -778,15 +765,13 @@ export function startGame(canvas: HTMLCanvasElement): void {
     const extra = older === newer ? Math.min(0.08, Math.max(0, (renderAt - newer.at) / 1000)) : 0;
     const ballTargetX = older.ball.x + (newer.ball.x - older.ball.x) * mix + newer.ball.vx * extra;
     const ballTargetY = older.ball.y + (newer.ball.y - older.ball.y) * mix + newer.ball.vy * extra;
-    const blend = Math.hypot(ballTargetX - ball.x, ballTargetY - ball.y) > 180 ? 1 : 1 - Math.exp(-22 * dt);
-    ball.x += (ballTargetX - ball.x) * blend;
-    ball.y += (ballTargetY - ball.y) * blend;
+    ball.x = ballTargetX;
+    ball.y = ballTargetY;
     ball.vx = newer.ball.vx;
     ball.vy = newer.ball.vy;
-    const self = me();
     newer.actors.forEach((packed, index) => {
       const actor = actors[index];
-      if (!actor || actor === self) return;
+      if (!actor) return;
       const from = older.actors[index] ?? packed;
       actor.x = from.x + (packed.x - from.x) * mix + packed.vx * extra;
       actor.y = from.y + (packed.y - from.y) * mix + packed.vy * extra;
@@ -795,46 +780,6 @@ export function startGame(canvas: HTMLCanvasElement): void {
       actor.facing = packed.facing;
       actor.jump = packed.jump;
     });
-    const latestSnap = guestSnaps[guestSnaps.length - 1];
-    const latest = latestSnap.actors[actors.indexOf(self)];
-    if (!latest) return;
-    const age = Math.min(0.22, Math.max(0, (performance.now() - latestSnap.at) / 1000));
-    const tx = latest.x + latest.vx * age;
-    const ty = latest.y + latest.vy * age;
-    const err = Math.hypot(tx - self.x, ty - self.y);
-    const axis = readMoveAxis();
-    const moving = axis.x !== 0 || axis.y !== 0;
-    if (err > 180) {
-      self.x = tx;
-      self.y = ty;
-      self.vx = latest.vx;
-      self.vy = latest.vy;
-    } else if (err > (moving ? 90 : 14)) {
-      const rate = moving ? 1.5 : 10;
-      const k = 1 - Math.exp(-rate * dt);
-      self.x += (tx - self.x) * k;
-      self.y += (ty - self.y) * k;
-    }
-  }
-
-  // Online'da top gecikmeli geldiği için çizimde oyuncuların içine girmesini engeller.
-  function keepBallOutside(): void {
-    const snap = guestSnaps[guestSnaps.length - 1];
-    if (!snap) return;
-    for (const actor of liveActors()) {
-      const min = actor.r + ball.r;
-      if (Math.hypot(ball.x - actor.x, ball.y - actor.y) >= min) continue;
-      // Topu, sunucuda oyuncunun hangi tarafındaysa o tarafta tut.
-      const server = snap.actors[actors.indexOf(actor)];
-      if (!server) continue;
-      const dx = snap.ball.x - server.x;
-      const dy = snap.ball.y - server.y;
-      const dist = Math.hypot(dx, dy);
-      const nx = dist > 0.01 ? dx / dist : Math.cos(actor.facing);
-      const ny = dist > 0.01 ? dy / dist : Math.sin(actor.facing);
-      ball.x = actor.x + nx * min;
-      ball.y = actor.y + ny * min;
-    }
   }
 
   function releaseShot(): void {
