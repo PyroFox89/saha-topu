@@ -66,7 +66,7 @@ const KEEPER_MAX = 135;
 const PUSH = 1.12;
 
 export function startGame(canvas: HTMLCanvasElement): void {
-  const context = canvas.getContext("2d", { alpha: false, desynchronized: true });
+  const context = canvas.getContext("2d", { alpha: false });
   if (!context) throw new Error("Canvas 2D bağlamı açılamadı");
   let ctx = context;
 
@@ -186,6 +186,9 @@ export function startGame(canvas: HTMLCanvasElement): void {
   const layers: HTMLCanvasElement[] = [];
   let layerKey = "";
   let before: Vec[] = [];
+  const fpsEl = must("#fps");
+  let frames = 0;
+  let fpsAt = 0;
 
   buildSquad();
   selectSize(squadSize);
@@ -598,6 +601,12 @@ export function startGame(canvas: HTMLCanvasElement): void {
     }
     if (steps === 4) stepCarry = 0;
     drawSmooth(stepCarry / STEP);
+    frames += 1;
+    if (ts - fpsAt >= 500) {
+      if (!menuPanel.classList.contains("hidden")) fpsEl.textContent = `FPS: ${Math.round((frames * 1000) / (ts - fpsAt))}`;
+      frames = 0;
+      fpsAt = ts;
+    }
     if (state === "menu") stopCheer();
     requestAnimationFrame(loop);
   }
@@ -1370,11 +1379,12 @@ export function startGame(canvas: HTMLCanvasElement): void {
       const camera = view;
       for (let frame = 0; frame < 3; frame += 1) {
         const layer = layers[frame] ?? document.createElement("canvas");
-        layer.width = Math.ceil(w * scale);
-        layer.height = Math.ceil(h * scale);
+        const sharp = frame === 0 ? scale : scale * 0.6;
+        layer.width = Math.ceil(w * sharp);
+        layer.height = Math.ceil(h * sharp);
         ctx = layer.getContext("2d", { alpha: false })!;
-        view = { scale, ox: pad * scale, oy: pad * scale, dpr: 1, width: layer.width, height: layer.height };
-        ctx.setTransform(scale, 0, 0, scale, pad * scale, pad * scale);
+        view = { scale: sharp, ox: pad * sharp, oy: pad * sharp, dpr: 1, width: layer.width, height: layer.height };
+        ctx.setTransform(sharp, 0, 0, sharp, pad * sharp, pad * sharp);
         drawStadium(frame);
         drawPitch();
         layers[frame] = layer;
@@ -1385,7 +1395,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
     const now = performance.now();
     if (state === "goal") cheerUntil = now + 2200;
     const frame = now < cheerUntil ? 1 + (Math.floor(now / 150) % 2) : 0;
-    ctx.drawImage(layers[frame], -pad, -pad, layers[frame].width / scale, layers[frame].height / scale);
+    ctx.drawImage(layers[frame], -pad, -pad, w, h);
   }
 
   function drawStadium(frame: number): void {
@@ -1514,8 +1524,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
   }
 
   // 2.5D: z yüksekliği ekranda yukarı kayar ve kameraya göre hafifçe büyür.
-  function project(x: number, y: number, z: number): Vec {
-    const box = visibleRect();
+  function project(box: ReturnType<typeof visibleRect>, x: number, y: number, z: number): Vec {
     const cx = (box.left + box.right) / 2;
     const cy = (box.top + box.bottom) / 2;
     const k = 1 + z / (900 * pitchScale);
@@ -1568,7 +1577,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
       const dx = (node.x - node.restX) * bulge;
       const dy = (node.y - node.restY) * bulge;
       const sag = Math.sin(Math.PI * (col / NET_COLS)) * 8 * pitchScale * t;
-      return project(node.restX + dx, node.restY + dy, heightAt(col) * t - sag);
+      return project(seen, node.restX + dx, node.restY + dy, heightAt(col) * t - sag);
     };
 
     const backFace: Vec[][] = [];
@@ -1604,11 +1613,11 @@ export function startGame(canvas: HTMLCanvasElement): void {
     for (const y of [top, bot]) {
       const row = y === top ? 0 : NET_ROWS;
       const backX = nodeAt(row, NET_COLS).restX;
-      line([project(backX, y, 0), project(backX, y, back)], 4, "#aeb8b2");
-      line([project(mouthX, y, front), project(backX, y, back)], 4, "#c9d1cc");
-      line([project(mouthX, y, 0), project(backX, y, 0)], 4, "#c9d1cc");
+      line([project(seen, backX, y, 0), project(seen, backX, y, back)], 4, "#aeb8b2");
+      line([project(seen, mouthX, y, front), project(seen, backX, y, back)], 4, "#c9d1cc");
+      line([project(seen, mouthX, y, 0), project(seen, backX, y, 0)], 4, "#c9d1cc");
     }
-    const frame = [project(mouthX, top, 0), project(mouthX, top, front), project(mouthX, bot, front), project(mouthX, bot, 0)];
+    const frame = [project(seen, mouthX, top, 0), project(seen, mouthX, top, front), project(seen, mouthX, bot, front), project(seen, mouthX, bot, 0)];
     line(frame, 12, "#8d9891");
     line(frame, 7, "#ffffff");
     ctx.lineCap = "butt";
@@ -1841,7 +1850,8 @@ export function startGame(canvas: HTMLCanvasElement): void {
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
     const seen = 0.92 - (pitchScale - 1) * 0.37;
-    const scale = height / (PITCH.h * seen);
+    // Telefon ekranında her şey minicik kalmasın diye kamera yaklaşır.
+    const scale = height / (PITCH.h * (height < 500 ? Math.min(seen, 0.65) : seen));
     view = {
       dpr,
       scale,
