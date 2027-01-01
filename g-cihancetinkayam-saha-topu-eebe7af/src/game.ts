@@ -603,6 +603,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
       sendInput();
       predictGuest(dt);
       smoothGuest(dt);
+      keepBallOutside();
       return;
     }
 
@@ -811,6 +812,21 @@ export function startGame(canvas: HTMLCanvasElement): void {
       const k = 1 - Math.exp(-rate * dt);
       self.x += (tx - self.x) * k;
       self.y += (ty - self.y) * k;
+    }
+  }
+
+  // Online'da top gecikmeli geldiği için çizimde oyuncuların içine girmesini engeller.
+  function keepBallOutside(): void {
+    for (const actor of liveActors()) {
+      const dx = ball.x - actor.x;
+      const dy = ball.y - actor.y;
+      const dist = Math.hypot(dx, dy);
+      const min = actor.r + ball.r;
+      if (dist >= min) continue;
+      const nx = dist > 0.01 ? dx / dist : Math.cos(actor.facing);
+      const ny = dist > 0.01 ? dy / dist : Math.sin(actor.facing);
+      ball.x = actor.x + nx * min;
+      ball.y = actor.y + ny * min;
     }
   }
 
@@ -1394,6 +1410,8 @@ export function startGame(canvas: HTMLCanvasElement): void {
     for (let x = stripeStart; x < stripeEnd; x += stripeW) {
       ctx.fillStyle = x / stripeW % 2 === 0 ? "#218242" : "#1c7538";
       ctx.fillRect(x, 0, stripeW, PITCH.h);
+      ctx.fillStyle = "rgba(255,255,255,0.035)";
+      for (let y = 0; y < PITCH.h; y += stripeW * 2) ctx.fillRect(x, y, stripeW, stripeW);
     }
     ctx.strokeStyle = "rgba(244,247,242,0.9)";
     ctx.lineWidth = 4 * pitchScale;
@@ -1582,51 +1600,80 @@ export function startGame(canvas: HTMLCanvasElement): void {
   }
 
   function drawActor(actor: Actor): void {
+    const { x, y, r, facing } = actor;
     const stretch = actor.jump > 0 ? 1.18 : 1;
+    const nx = Math.cos(facing);
+    const ny = Math.sin(facing);
     ctx.beginPath();
-    ctx.fillStyle = "rgba(0,0,0,0.22)";
-    ctx.ellipse(actor.x, actor.y + actor.r * 0.72, actor.r * 0.9, actor.r * 0.38, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.ellipse(x + r * 0.15, y + r * 0.7, r, r * 0.45, 0, 0, Math.PI * 2);
     ctx.fill();
+    const shine = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r * 1.15);
+    shine.addColorStop(0, actor.trim);
+    shine.addColorStop(0.45, actor.color);
+    shine.addColorStop(1, "#101820");
     ctx.beginPath();
-    ctx.fillStyle = actor.color;
-    ctx.ellipse(actor.x, actor.y, actor.r * stretch, actor.r / stretch, actor.facing, 0, Math.PI * 2);
+    ctx.fillStyle = shine;
+    ctx.ellipse(x, y, r * stretch, r / stretch, facing, 0, Math.PI * 2);
     ctx.fill();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = actor.trim;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = actor === me() ? "#f0c14b" : actor.trim;
     ctx.stroke();
-    const nx = Math.cos(actor.facing);
-    const ny = Math.sin(actor.facing);
+    ctx.beginPath();
+    ctx.fillStyle = "#e0ac7e";
+    ctx.arc(x + nx * r * 0.18, y + ny * r * 0.18, r * 0.44, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.fillStyle = "#3a2417";
+    ctx.arc(x + nx * r * 0.18, y + ny * r * 0.18, r * 0.44, facing + Math.PI * 0.45, facing + Math.PI * 1.55);
+    ctx.fill();
     ctx.beginPath();
     ctx.fillStyle = actor.trim;
-    ctx.moveTo(actor.x + nx * (actor.r + 12), actor.y + ny * (actor.r + 12));
-    ctx.lineTo(actor.x + nx * 9 - ny * 9, actor.y + ny * 9 + nx * 9);
-    ctx.lineTo(actor.x + nx * 9 + ny * 9, actor.y + ny * 9 - nx * 9);
-    ctx.closePath();
+    ctx.moveTo(x + nx * (r + 12), y + ny * (r + 12));
+    ctx.lineTo(x + nx * r - ny * 7, y + ny * r + nx * 7);
+    ctx.lineTo(x + nx * r + ny * 7, y + ny * r - nx * 7);
     ctx.fill();
     if (actor.label) {
-      ctx.fillStyle = "#f4f7f2";
       ctx.font = `700 ${26 * pitchScale}px Trebuchet MS, sans-serif`;
       ctx.textAlign = "center";
-      ctx.fillText(actor.label, actor.x, actor.y - actor.r - 12 * pitchScale);
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = "rgba(0,0,0,0.55)";
+      ctx.strokeText(actor.label, x, y - r - 12 * pitchScale);
+      ctx.fillStyle = "#f4f7f2";
+      ctx.fillText(actor.label, x, y - r - 12 * pitchScale);
     }
   }
 
   function drawBall(): void {
+    const { x, y, r } = ball;
     ctx.beginPath();
-    ctx.fillStyle = "rgba(0,0,0,0.25)";
-    ctx.ellipse(ball.x, ball.y + ball.r * 0.7, ball.r * 0.95, ball.r * 0.38, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.ellipse(x + r * 0.2, y + r * 0.7, r, r * 0.42, 0, 0, Math.PI * 2);
     ctx.fill();
+    const shine = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
+    shine.addColorStop(0, "#ffffff");
+    shine.addColorStop(1, "#b9bfc4");
     ctx.beginPath();
-    ctx.fillStyle = "#f7f7f4";
-    ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+    ctx.fillStyle = shine;
+    ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = "#1b1f1c";
     ctx.lineWidth = 1.5;
     ctx.stroke();
+    const spin = (x + y) / r;
     ctx.fillStyle = "#1b1f1c";
     ctx.beginPath();
-    ctx.arc(ball.x, ball.y, 4.6, 0, Math.PI * 2);
+    for (let i = 0; i < 5; i += 1) {
+      const a = spin + (i * Math.PI * 2) / 5;
+      ctx.lineTo(x + Math.cos(a) * r * 0.36, y + Math.sin(a) * r * 0.36);
+    }
     ctx.fill();
+    for (let i = 0; i < 5; i += 1) {
+      const a = spin + (i * Math.PI * 2) / 5 + Math.PI / 5;
+      ctx.beginPath();
+      ctx.arc(x + Math.cos(a) * r * 0.76, y + Math.sin(a) * r * 0.76, r * 0.17, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   function drawShotHint(): void {
