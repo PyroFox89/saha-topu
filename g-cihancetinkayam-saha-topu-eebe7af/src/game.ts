@@ -233,6 +233,8 @@ export function startGame(canvas: HTMLCanvasElement): void {
 
   soundToggle.checked = soundEnabled();
   soundToggle.addEventListener("change", () => setSoundEnabled(soundToggle.checked));
+  must("#btn-home").addEventListener("click", goMenu);
+  must("#btn-home-end").addEventListener("click", goMenu);
   teamHomeBtn.addEventListener("click", () => selectTeam("home"));
   teamAwayBtn.addEventListener("click", () => selectTeam("away"));
   for (const button of document.querySelectorAll<HTMLButtonElement>(".mode-pick")) {
@@ -298,6 +300,27 @@ export function startGame(canvas: HTMLCanvasElement): void {
   bindStick();
 
   requestAnimationFrame(loop);
+
+  // Maçtan çıkar; online odadaysa bağlantı da kapanır.
+  function goMenu(): void {
+    closeNet();
+    online = false;
+    state = "menu";
+    banner = "";
+    shotHeld = false;
+    shotReleased = false;
+    sprintHeld = false;
+    wantPass = false;
+    showShot(0);
+    stopCheer();
+    resetKickoff();
+    refreshNames();
+    lobbyStatus.textContent = "";
+    menuPanel.classList.add("hidden");
+    btnMenu.setAttribute("aria-expanded", "false");
+    endOverlay.classList.add("hidden");
+    overlay.classList.remove("hidden");
+  }
 
   function selectTeam(team: "home" | "away"): void {
     myTeam = team;
