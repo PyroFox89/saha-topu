@@ -1,4 +1,7 @@
 import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import { Match, clampSize, type PlayerInput, type Team } from "../src/match.ts";
 
@@ -31,14 +34,30 @@ const MAX_ROOMS = 40;
 const rooms = new Map<string, Room>();
 const seats = new WeakMap<WebSocket, { room: Room; team: Team }>();
 
-const server = createServer((req, res) => {
-  if (req.url === "/health" || req.url === "/") {
-    res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+const DIST = fileURLToPath(new URL("../dist", import.meta.url));
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+};
+
+const server = createServer(async (req, res) => {
+  const path = (req.url || "/").split("?")[0];
+  if (path === "/health") {
+    res.writeHead(200, { "content-type": "text/plain" });
     res.end("saha-topu");
     return;
   }
-  res.writeHead(404);
-  res.end();
+  const file = join(DIST, normalize(path === "/" ? "/index.html" : path));
+  try {
+    const body = await readFile(file);
+    res.writeHead(200, { "content-type": TYPES[extname(file)] || "application/octet-stream" });
+    res.end(body);
+  } catch {
+    res.writeHead(404);
+    res.end();
+  }
 });
 
 const wss = new WebSocketServer({ server, maxPayload: 4096 });
