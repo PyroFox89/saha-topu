@@ -1,5 +1,6 @@
 import { thinkBot, thinkKeeper } from "./bot.ts";
-import { playBounceSound, playGoalSound, playKickSound, playNetSound, setSoundEnabled, soundEnabled, stopCrowd, unlockAudio, updateCrowd } from "./audio.ts";
+import { playBounceSound, playGoalSound, playKickSound, playNetSound, playWhistleSound, setSoundEnabled, soundEnabled, stopCheer, unlockAudio } from "./audio.ts";
+import { confineInGoal } from "./goalbox.ts";
 import { connectGame, type GameLink, type NetMessage } from "./net.ts";
 
 type Vec = { x: number; y: number };
@@ -508,6 +509,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
     timeLeft = data.timeLeft;
     state = data.state;
     if (state === "goal" && oldState !== "goal") playGoalSound();
+    if (state === "play" && oldState === "goal") playWhistleSound();
     banner = data.scored ? (data.scored === myTeam ? "Gol!" : "Gol yedin") : data.banner;
     bannerTimer = data.bannerTimer;
     if (data.fx) {
@@ -516,7 +518,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
         lastFx = key;
         if (data.fx === "kick") playKickSound(data.fxPower || 0.4);
         else if (data.fx === "bounce") playBounceSound(data.fxPower || 0.4);
-        else netImpact(data.fxPower || 1);
+        else netImpact(data.fxPower || 0.6);
       }
     }
     keepersEnabled = data.keepersEnabled;
@@ -567,6 +569,8 @@ export function startGame(canvas: HTMLCanvasElement): void {
     resetKickoff();
     refreshNames();
     state = "play";
+    stopCheer();
+    playWhistleSound();
     overlay.classList.add("hidden");
     endOverlay.classList.add("hidden");
     lobbyStatus.textContent = "";
@@ -587,8 +591,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
     }
     if (steps === 4) stepCarry = 0;
     draw();
-    if (state === "menu" || state === "ended") stopCrowd();
-    else updateCrowd();
+    if (state === "menu") stopCheer();
     requestAnimationFrame(loop);
   }
 
@@ -627,6 +630,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
         else if (state === "goal") {
           resetKickoff();
           state = "play";
+          playWhistleSound();
         } else {
           state = "play";
         }
@@ -952,6 +956,8 @@ export function startGame(canvas: HTMLCanvasElement): void {
   }
 
   function stepBall(dt: number): void {
+    const prevX = ball.x;
+    const prevY = ball.y;
     ball.x += ball.vx * dt;
     ball.y += ball.vy * dt;
     const damp = Math.exp(-(shotRoll > 0 ? SHOT_FRICTION : BALL_FRICTION) * dt);
@@ -961,6 +967,8 @@ export function startGame(canvas: HTMLCanvasElement): void {
       ball.vx = 0;
       ball.vy = 0;
     }
+    const impact = confineInGoal(ball, PITCH, prevX, prevY, dt);
+    if (impact) netImpact(Math.min(1, impact / 700));
     bounceBall();
   }
 
@@ -990,24 +998,20 @@ export function startGame(canvas: HTMLCanvasElement): void {
 
     if (ball.y - ball.r < top) {
       ball.y = top + ball.r;
-      noteBounce(ball.vy);
       ball.vy = Math.abs(ball.vy) * 0.72;
     } else if (ball.y + ball.r > bot) {
       ball.y = bot - ball.r;
-      noteBounce(ball.vy);
       ball.vy = -Math.abs(ball.vy) * 0.72;
     }
 
     if (ball.x - ball.r < left) {
       if (!inMouth) {
         ball.x = left + ball.r;
-        noteBounce(ball.vx);
         ball.vx = Math.abs(ball.vx) * 0.72;
       }
     } else if (ball.x + ball.r > right) {
       if (!inMouth) {
         ball.x = right - ball.r;
-        noteBounce(ball.vx);
         ball.vx = -Math.abs(ball.vx) * 0.72;
       }
     }
@@ -1084,7 +1088,6 @@ export function startGame(canvas: HTMLCanvasElement): void {
     if (!netGoal && (hitBack || netGoalTimer > 0.7)) {
       netGoal = side;
       netGoalTimer = 0;
-      netImpact(1);
     }
     if (netGoal) {
       netGoalTimer += dt;
@@ -1107,16 +1110,15 @@ export function startGame(canvas: HTMLCanvasElement): void {
   function onGoal(text: string): void {
     state = "goal";
     playGoalSound();
-    goalTimer = 0.9;
+    goalTimer = 2.6;
     banner = text;
     bannerTimer = 1.5;
-    ball.vx *= 0.2;
-    ball.vy *= 0.2;
     updateHud();
   }
 
   function finishMatch(): void {
     state = "ended";
+    playWhistleSound();
     const mine = myTeam === "home" ? homeScore : awayScore;
     const theirs = myTeam === "home" ? awayScore : homeScore;
     if (mine > theirs) endTitle.textContent = "Kazandın";
@@ -1576,7 +1578,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
           vy: 0,
           restX: x,
           restY: y,
-          pinned: col === 0 || row === 0 || row === NET_ROWS,
+          pinned: col === 0 || (col === NET_COLS && (row === 0 || row === NET_ROWS)),
         });
       }
     }
@@ -1644,16 +1646,19 @@ export function startGame(canvas: HTMLCanvasElement): void {
     }
   }
 
-  // Gol anında file sesi çıkar ve filenin arkası geriye savrulur.
+  // Topun çarptığı ağ (arka ya da yan) dışarı doğru savrulur.
   function netImpact(power: number): void {
-    playNetSound();
+    playNetSound(power);
     const left = ball.x < PITCH.w / 2;
-    const net = left ? leftNet : rightNet;
-    for (const node of net) {
+    const out = left ? -1 : 1;
+    const dy = ball.y - PITCH.h / 2;
+    const side = Math.abs(dy) > PITCH.goalW / 2 - ball.r * 1.2 ? Math.sign(dy) : 0;
+    for (const node of left ? leftNet : rightNet) {
       if (node.pinned) continue;
-      const near = Math.max(0, 1 - Math.abs(node.restY - ball.y) / (PITCH.goalW * 0.5));
-      const depth = Math.abs(node.restX - (left ? PITCH.margin : PITCH.w - PITCH.margin)) / PITCH.goalD;
-      node.vx += (left ? -1 : 1) * 260 * pitchScale * power * near * depth;
+      const distance = Math.hypot(node.restX - ball.x, node.restY - ball.y);
+      const push = 520 * pitchScale * power * Math.max(0, 1 - distance / (PITCH.goalW * 0.55));
+      if (side) node.vy += side * push;
+      else node.vx += out * push;
     }
   }
 
@@ -1668,7 +1673,6 @@ export function startGame(canvas: HTMLCanvasElement): void {
     const inGoal = ball.y > goalTop - ball.r && ball.y < goalBot + ball.r &&
       (left ? ball.x < PITCH.margin + ball.r : ball.x > PITCH.w - PITCH.margin - ball.r);
     if (!inGoal) return;
-    let pushed = false;
     for (const node of net) {
       if (node.pinned) continue;
       const dx = node.x - ball.x;
@@ -1683,21 +1687,6 @@ export function startGame(canvas: HTMLCanvasElement): void {
       node.y += ny * push;
       node.vx += ball.vx * 0.08 + nx * 40;
       node.vy += ball.vy * 0.08 + ny * 18;
-      pushed = true;
-    }
-    if (!pushed) return;
-    const backX = left ? PITCH.margin - PITCH.goalD : PITCH.w - PITCH.margin + PITCH.goalD;
-    if (left && ball.x - ball.r < backX + 10) {
-      ball.x = backX + 10 + ball.r;
-      ball.vx = Math.abs(ball.vx) * 0.06;
-      ball.vy *= 0.72;
-    } else if (!left && ball.x + ball.r > backX - 10) {
-      ball.x = backX - 10 - ball.r;
-      ball.vx = -Math.abs(ball.vx) * 0.06;
-      ball.vy *= 0.72;
-    } else {
-      ball.vx *= 0.96;
-      ball.vy *= 0.96;
     }
   }
 

@@ -1,3 +1,4 @@
+import { confineInGoal } from "./goalbox.ts";
 import { thinkBot, thinkKeeper } from "./bot.ts";
 
 export type Team = "home" | "away";
@@ -532,6 +533,8 @@ export class Match {
   }
 
   private stepBall(dt: number): void {
+    const prevX = this.ball.x;
+    const prevY = this.ball.y;
     this.ball.x += this.ball.vx * dt;
     this.ball.y += this.ball.vy * dt;
     const damp = Math.exp(-(this.shotRoll > 0 ? SHOT_FRICTION : BALL_FRICTION) * dt);
@@ -540,6 +543,11 @@ export class Match {
     if (Math.hypot(this.ball.vx, this.ball.vy) < 8) {
       this.ball.vx = 0;
       this.ball.vy = 0;
+    }
+    const impact = confineInGoal(this.ball, this.pitch, prevX, prevY, dt);
+    if (impact) {
+      this.fx = "net";
+      this.fxPower = Math.min(1, impact / 700);
     }
     this.bounceBall();
   }
@@ -562,23 +570,19 @@ export class Match {
     }
     if (this.ball.y - this.ball.r < top) {
       this.ball.y = top + this.ball.r;
-      this.noteBounce(this.ball.vy);
       this.ball.vy = Math.abs(this.ball.vy) * 0.72;
     } else if (this.ball.y + this.ball.r > bot) {
       this.ball.y = bot - this.ball.r;
-      this.noteBounce(this.ball.vy);
       this.ball.vy = -Math.abs(this.ball.vy) * 0.72;
     }
     if (this.ball.x - this.ball.r < left) {
       if (!inMouth) {
         this.ball.x = left + this.ball.r;
-        this.noteBounce(this.ball.vx);
         this.ball.vx = Math.abs(this.ball.vx) * 0.72;
       }
     } else if (this.ball.x + this.ball.r > right) {
       if (!inMouth) {
         this.ball.x = right - this.ball.r;
-        this.noteBounce(this.ball.vx);
         this.ball.vx = -Math.abs(this.ball.vx) * 0.72;
       }
     }
@@ -655,8 +659,6 @@ export class Match {
     if (!this.netGoal && (hitBack || this.netGoalTimer > 0.7)) {
       this.netGoal = side;
       this.netGoalTimer = 0;
-      this.fx = "net";
-      this.fxPower = 1;
     }
     if (this.netGoal) {
       this.netGoalTimer += dt;
@@ -670,11 +672,9 @@ export class Match {
     else this.homeScore += 1;
     this.scored = team;
     this.state = "goal";
-    this.goalTimer = 0.9;
+    this.goalTimer = 2.6;
     this.banner = "Gol";
     this.bannerTimer = 1.5;
-    this.ball.vx *= 0.2;
-    this.ball.vy *= 0.2;
     this.netGoal = null;
     this.netGoalTimer = 0;
   }
