@@ -176,6 +176,8 @@ export function startGame(canvas: HTMLCanvasElement): void {
   let shownShot = -1;
   let shownSprint = -1;
   const live: Actor[] = [];
+  const fanSprites = new Map<string, HTMLCanvasElement>();
+  let cheerUntil = 0;
   const STEP = 1 / 60;
 
   buildSquad();
@@ -1368,7 +1370,10 @@ export function startGame(canvas: HTMLCanvasElement): void {
     ctx.fillStyle = "#3d474e";
     ctx.fillRect(outerLeft + 18 * pitchScale, outerTop + 18 * pitchScale, outerRight - outerLeft - 36 * pitchScale, outerBottom - outerTop - 36 * pitchScale);
 
-    const cell = 11 * pitchScale;
+    const cell = 24 * pitchScale;
+    if (state === "goal") cheerUntil = performance.now() + 2200;
+    const now = performance.now();
+    const cheering = now < cheerUntil;
     const stand = 18 * pitchScale;
     const fanLeft = Math.max(outerLeft + stand, viewBox.left - cell);
     const fanTop = Math.max(outerTop + stand, viewBox.top - cell);
@@ -1384,9 +1389,9 @@ export function startGame(canvas: HTMLCanvasElement): void {
         if (onPitch) continue;
         const ix = Math.round(x / cell);
         const iy = Math.round(y / cell);
-        ctx.fillStyle = fanColor(ix, iy);
-        const inset = cell * 0.12;
-        ctx.fillRect(x + inset, y + inset, cell - inset * 2, cell - inset * 2);
+        // Golde her taraftar farklı zamanda zıplar.
+        const jump = cheering ? Math.abs(Math.sin(now / 110 + ix * 1.7 + iy * 2.3)) * cell * 0.4 : 0;
+        ctx.drawImage(fanSprite(fanColor(ix, iy), cheering), x, y - jump, cell, cell);
       }
     }
 
@@ -1395,13 +1400,48 @@ export function startGame(canvas: HTMLCanvasElement): void {
     ctx.strokeRect(-10 * pitchScale, -10 * pitchScale, PITCH.w + 20 * pitchScale, PITCH.h + 20 * pitchScale);
   }
 
+  // Karton adam bir kez çizilip saklanır; binlerce taraftar oyunu kasmasın.
+  function fanSprite(color: string, armsUp: boolean): HTMLCanvasElement {
+    const key = `${color}${armsUp}`;
+    const cached = fanSprites.get(key);
+    if (cached) return cached;
+    const sprite = document.createElement("canvas");
+    sprite.width = 32;
+    sprite.height = 32;
+    const g = sprite.getContext("2d")!;
+    g.lineCap = "round";
+    g.strokeStyle = color;
+    g.lineWidth = 4;
+    g.beginPath();
+    const hand = armsUp ? 6 : 24;
+    g.moveTo(10, 18);
+    g.lineTo(4, hand);
+    g.moveTo(22, 18);
+    g.lineTo(28, hand);
+    g.stroke();
+    g.fillStyle = color;
+    g.fillRect(9, 15, 14, 13);
+    g.fillStyle = "#3a2417";
+    g.fillRect(12, 27, 3, 5);
+    g.fillRect(17, 27, 3, 5);
+    g.fillStyle = "#e8b98c";
+    g.beginPath();
+    g.arc(16, 9, 6, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = "#1b1f1c";
+    g.fillRect(13, 8, 2, 2);
+    g.fillRect(17, 8, 2, 2);
+    fanSprites.set(key, sprite);
+    return sprite;
+  }
+
   function fanColor(ix: number, iy: number): string {
     const n = Math.sin(ix * 12.9898 + iy * 78.233) * 43758.5453;
     const f = n - Math.floor(n);
     if (f < 0.1) return "#4a4038";
     const palette = ix < 0
       ? ["#2f6fe0", "#d7e7ff", "#f4f7f2", "#1d3f86", "#f0c14b", "#c9845a"]
-      : ix * 11 * pitchScale > PITCH.w
+      : ix * 24 * pitchScale > PITCH.w
         ? ["#d64545", "#ffd6d6", "#f4f7f2", "#7a2424", "#f0c14b", "#c9845a"]
         : ["#2f6fe0", "#d64545", "#f4f7f2", "#f0c14b", "#3d8b4a", "#c9845a", "#efe6d2"];
     return palette[Math.floor(f * palette.length) % palette.length];
