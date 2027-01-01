@@ -17,7 +17,7 @@ export function gameServerUrl(): string {
   if (typeof configured === "string" && configured.length > 0) return configured;
   const host = location.hostname;
   if (host === "127.0.0.1" || host === "localhost") return `ws://${host}:8787`;
-  return "";
+  return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}`;
 }
 
 export function connectGame(
