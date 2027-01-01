@@ -36,7 +36,7 @@
         </label>
         <label class="setting">
           <input type="checkbox" id="bot-toggle-menu" checked />
-          <span>Bot rakip</span>
+          <span>Botlar</span>
         </label>
         <label class="setting">
           <input type="checkbox" id="keeper-toggle-menu" checked />
@@ -81,56 +81,98 @@
 
       <section class="overlay" id="overlay">
         <div class="card">
-          <p class="eyebrow">Deneme sürümü · mobil</p>
-          <h1>Saha Topu</h1>
-          <p class="lead">
-            Takımını seç. Tek başına oyna veya oda koduyla aynı oyundaki rakibe karşı çık.
-          </p>
-          <ul class="rules">
-            <li><strong>Sol çubuk:</strong> koş, topa çarpınca top ilerler</li>
-            <li><strong>Güçlü vuruş:</strong> az basınca pas, çok basınca şut</li>
-            <li><strong>Hafif vuruş:</strong> topu kısa iter, sürmeye yarar</li>
-            <li><strong>Koş:</strong> basılı tutunca hızlanırsın, bırakınca bar dolar</li>
-            <li><strong>Üç nokta:</strong> botu veya kalecileri kaldır</li>
-            <li><strong>Oda kur:</strong> kodu rakibe söyle, o Katıl desin</li>
-          </ul>
-          <div class="menu-grid">
-            <div class="menu-side">
-              <p class="pick-label">Takım seç</p>
-              <div class="team-picks">
-                <button type="button" class="team-pick home selected" id="team-home">Mavi</button>
-                <button type="button" class="team-pick away" id="team-away">Kırmızı</button>
-              </div>
-              <p class="pick-label">Maç</p>
-              <div class="mode-picks" id="mode-picks">
-                <button type="button" class="mode-pick selected" data-size="1">1v1</button>
-                <button type="button" class="mode-pick" data-size="2">2v2</button>
-                <button type="button" class="mode-pick" data-size="3">3v3</button>
-                <button type="button" class="mode-pick" data-size="4">4v4</button>
-                <button type="button" class="mode-pick" data-size="5">5v5</button>
-                <button type="button" class="mode-pick" data-size="6">6v6</button>
-              </div>
-              <label class="setting">
-                <input type="checkbox" id="bot-toggle" checked />
-                <span>Bot rakip oynasın</span>
-              </label>
-              <label class="setting">
-                <input type="checkbox" id="keeper-toggle" checked />
-                <span>Kaleciler oynasın</span>
-              </label>
+          <div class="screen" id="screen-home">
+            <h1 class="title">Saha Topu</h1>
+            <button type="button" class="start" id="btn-solo">Tek başına oyna</button>
+            <button type="button" class="start secondary" id="btn-online">Çevrim içi</button>
+            <button type="button" class="start secondary" id="btn-cosmetics">Kozmetikler</button>
+          </div>
+
+          <div class="screen hidden" id="screen-setup">
+            <div class="screen-head">
+              <button type="button" class="back" id="btn-back-setup">‹ Geri</button>
+              <h2 id="setup-title">Tek başına</h2>
+              <button type="button" class="kickoff hidden" id="btn-begin" disabled>Maçı başlat</button>
             </div>
-            <div class="menu-side">
-              <button type="button" class="start" id="btn-start">Tek başına</button>
-              <button type="button" class="start secondary" id="btn-host">Oda kur</button>
-              <div class="join-row">
-                <input id="room-code" maxlength="4" placeholder="Oda kodu" autocomplete="off" />
-                <button type="button" class="start secondary" id="btn-join">Katıl</button>
+            <div class="menu-grid">
+              <div class="menu-side">
+                <p class="pick-label">Takım seç</p>
+                <div class="team-picks">
+                  <button type="button" class="team-pick home selected" id="team-home">Mavi</button>
+                  <button type="button" class="team-pick away" id="team-away">Kırmızı</button>
+                </div>
+                <p class="pick-label">Maç</p>
+                <div class="mode-picks">
+                  <button type="button" class="mode-pick size-pick" data-size="1">1v1</button>
+                  <button type="button" class="mode-pick size-pick" data-size="2">2v2</button>
+                  <button type="button" class="mode-pick size-pick" data-size="3">3v3</button>
+                  <button type="button" class="mode-pick size-pick" data-size="4">4v4</button>
+                  <button type="button" class="mode-pick size-pick" data-size="5">5v5</button>
+                  <button type="button" class="mode-pick size-pick" data-size="6">6v6</button>
+                </div>
+                <label class="setting">
+                  <input type="checkbox" id="bot-toggle" checked />
+                  <span>Botlar oynasın</span>
+                </label>
+                <label class="setting">
+                  <input type="checkbox" id="keeper-toggle" checked />
+                  <span>Kaleciler oynasın</span>
+                </label>
               </div>
-              <p class="lobby" id="lobby-status"></p>
+              <div class="menu-side">
+                <p class="pick-label">Maç süresi</p>
+                <div class="mode-picks">
+                  <button type="button" class="mode-pick minute-pick" data-min="1">1 dk</button>
+                  <button type="button" class="mode-pick minute-pick" data-min="2">2 dk</button>
+                  <button type="button" class="mode-pick minute-pick" data-min="4">4 dk</button>
+                  <button type="button" class="mode-pick minute-pick" data-min="6">6 dk</button>
+                  <button type="button" class="mode-pick minute-pick" data-min="8">8 dk</button>
+                  <button type="button" class="mode-pick minute-pick" data-min="10">10 dk</button>
+                </div>
+                <button type="button" class="start" id="btn-start">Oyna</button>
+                <div class="hidden" id="online-box">
+                  <button type="button" class="start" id="btn-host">Oda kur</button>
+                  <div class="join-row">
+                    <input id="room-code" maxlength="4" placeholder="Oda kodu" autocomplete="off" />
+                    <button type="button" class="start secondary" id="btn-join">Katıl</button>
+                  </div>
+                  <p class="room-big hidden" id="room-big"></p>
+                  <p class="lobby" id="lobby-status"></p>
+                  <button type="button" class="start secondary hidden" id="btn-practice">Beklerken oyna</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="screen hidden" id="screen-cosmetics">
+            <div class="screen-head">
+              <button type="button" class="back" id="btn-back-cosmetics">‹ Geri</button>
+              <h2>Kozmetikler</h2>
+            </div>
+            <button type="button" class="start secondary" disabled>Giyim · Gelecek</button>
+            <button type="button" class="start secondary" id="btn-stadiums">Stad</button>
+            <button type="button" class="start secondary" disabled>Renk · Gelecek</button>
+          </div>
+
+          <div class="screen hidden" id="screen-stadiums">
+            <div class="screen-head">
+              <button type="button" class="back" id="btn-back-stadiums">‹ Geri</button>
+              <h2>Stad</h2>
+            </div>
+            <div class="stadiums">
+              <button type="button" class="stadium-pick" data-stadium="sb"><i class="thumb sb"></i><span>Siyah Beyaz</span></button>
+              <button type="button" class="stadium-pick" data-stadium="sl"><i class="thumb sl"></i><span>Sarı Lacivert</span></button>
+              <button type="button" class="stadium-pick" data-stadium="ks"><i class="thumb ks"></i><span>Kırmızı Sarı</span></button>
             </div>
           </div>
         </div>
       </section>
+
+      <div class="lobby-bar hidden" id="lobby-bar">
+        <span id="bar-code"></span>
+        <button type="button" class="kickoff" id="bar-lobby">Lobi</button>
+        <button type="button" class="kickoff" id="bar-begin" disabled>Maçı başlat</button>
+      </div>
 
       <section class="overlay hidden" id="end-overlay">
         <div class="card">

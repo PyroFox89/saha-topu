@@ -2,7 +2,10 @@ export type Team = "home" | "away";
 
 export type NetMessage =
   | { t: "room"; code: string }
-  | { t: "start"; team: Team; size: number; keepers: boolean; bots: boolean; reassigned: boolean }
+  | { t: "start"; team: Team; size: number; keepers: boolean; bots: boolean; reassigned: boolean; minutes: number }
+  | { t: "joined"; team: Team }
+  | { t: "waiting"; team: Team; reassigned: boolean }
+  | { t: "guest-left" }
   | { t: "state"; payload: unknown }
   | { t: "error"; message: string }
   | { t: "left" };

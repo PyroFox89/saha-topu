@@ -38,6 +38,7 @@ export type MatchSnapshot = {
   scored: Team | null;
   fx: "kick" | "bounce" | "net" | null;
   fxPower: number;
+  fxBy: Team | null;
 };
 
 type Body = { x: number; y: number; vx: number; vy: number; r: number };
@@ -52,7 +53,11 @@ type Actor = Body & {
 };
 
 const BASE_PITCH = { w: 2100, h: 1360, margin: 92, goalW: 296, goalD: 84 };
-const MATCH_SECONDS = 180;
+export const MATCH_MINUTES = [1, 2, 4, 6, 8, 10];
+
+export function clampMinutes(value: number): number {
+  return MATCH_MINUTES.includes(value) ? value : 4;
+}
 const SHOT_MIN = 460;
 const SHOT_MAX = 920;
 const PASS_POWER = 250;
@@ -137,15 +142,19 @@ export class Match {
   private goalTimer = 0;
   homeScore = 0;
   awayScore = 0;
-  timeLeft = MATCH_SECONDS;
+  timeLeft = 0;
+  private duration: number;
   state: MatchPhase = "play";
   banner = "";
   bannerTimer = 0;
   private scored: Team | null = null;
   private fx: MatchSnapshot["fx"] = null;
   private fxPower = 0;
+  private fxBy: Team | null = null;
 
-  constructor(size: number, keepers: boolean, bots: boolean) {
+  constructor(size: number, keepers: boolean, bots: boolean, minutes = 4) {
+    this.duration = clampMinutes(minutes) * 60;
+    this.timeLeft = this.duration;
     this.size = clampSize(size);
     this.keepersEnabled = keepers;
     this.botEnabled = bots;
@@ -194,7 +203,7 @@ export class Match {
   restart(): void {
     this.homeScore = 0;
     this.awayScore = 0;
-    this.timeLeft = MATCH_SECONDS;
+    this.timeLeft = this.duration;
     this.banner = "";
     this.bannerTimer = 0;
     this.scored = null;
@@ -235,6 +244,7 @@ export class Match {
     this.scored = null;
     this.fx = null;
     this.fxPower = 0;
+    this.fxBy = null;
   }
 
   step(dt: number): void {
@@ -309,6 +319,7 @@ export class Match {
       scored: this.scored,
       fx: this.fx,
       fxPower: this.fxPower,
+      fxBy: this.fxBy,
     };
   }
 
@@ -448,6 +459,7 @@ export class Match {
     this.shotRoll = 1.6;
     actor.kickCooldown = actor.human ? 0.38 : 0.45;
     this.fx = "kick";
+    this.fxBy = actor.human ? actor.team : null;
     this.fxPower = power / this.pace(SHOT_MAX);
     return true;
   }
@@ -465,6 +477,7 @@ export class Match {
     this.ball.vy = dirY * this.pace(PASS_POWER) + actor.vy * 0.35;
     actor.kickCooldown = 0.28;
     this.fx = "kick";
+    this.fxBy = actor.human ? actor.team : null;
     this.fxPower = 0.35;
     return true;
   }
@@ -482,6 +495,7 @@ export class Match {
     this.ball.vy = dirY * this.pace(DRIBBLE_POWER) + actor.vy * 0.45;
     actor.kickCooldown = 0.18;
     this.fx = "kick";
+    this.fxBy = actor.human ? actor.team : null;
     this.fxPower = 0.22;
     return true;
   }

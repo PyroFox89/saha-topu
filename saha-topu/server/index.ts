@@ -3,12 +3,13 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
-import { Match, clampSize, type PlayerInput, type Team } from "../src/match.ts";
+import { Match, clampMinutes, clampSize, type PlayerInput, type Team } from "../src/match.ts";
 
 type ClientMessage =
   | { t: "host"; team: Team; size: number; keepers: boolean; bots: boolean }
   | { t: "join"; code: string; team: Team }
   | { t: "input"; ax: number; ay: number; face: number; sprint: boolean; kick: PlayerInput["kick"]; power: number }
+  | { t: "begin"; size: number; keepers: boolean; bots: boolean; minutes: number }
   | { t: "again" }
   | { t: "bots"; enabled: boolean }
   | { t: "keepers"; enabled: boolean };
@@ -23,6 +24,7 @@ type Room = {
   size: number;
   keepers: boolean;
   bots: boolean;
+  minutes: number;
   host: Seat | null;
   guest: Seat | null;
   match: Match | null;
@@ -90,6 +92,7 @@ function handle(socket: WebSocket, message: ClientMessage): void {
       size: clampSize(Number(message.size)),
       keepers: message.keepers !== false,
       bots: message.bots !== false,
+      minutes: 4,
       host: { socket, team },
       guest: null,
       match: null,
@@ -113,22 +116,29 @@ function handle(socket: WebSocket, message: ClientMessage): void {
     const team = wanted === room.host.team ? (room.host.team === "home" ? "away" : "home") : wanted;
     room.guest = { socket, team };
     seats.set(socket, { room, team });
-    room.match = new Match(room.size, room.keepers, room.bots);
-    const start = {
-      t: "start" as const,
-      size: room.size,
-      keepers: room.keepers,
-      bots: room.bots,
-    };
-    send(room.host.socket, { ...start, team: room.host.team, reassigned: false });
-    send(socket, { ...start, team, reassigned: team !== wanted });
-    broadcast(room);
+    // Maç hemen başlamaz; kurucu "Maçı başlat" deyince başlar.
+    send(room.host.socket, { t: "joined", team: room.host.team });
+    send(socket, { t: "waiting", team, reassigned: team !== wanted });
     return;
   }
 
   const seat = seats.get(socket);
   if (!seat) return;
   const { room, team } = seat;
+
+  if (message.t === "begin") {
+    if (room.match || room.host?.socket !== socket || !room.guest) return;
+    room.size = clampSize(Number(message.size));
+    room.keepers = message.keepers !== false;
+    room.bots = message.bots !== false;
+    room.minutes = clampMinutes(Number(message.minutes));
+    room.match = new Match(room.size, room.keepers, room.bots, room.minutes);
+    const start = { t: "start" as const, size: room.size, keepers: room.keepers, bots: room.bots, minutes: room.minutes, reassigned: false };
+    send(room.host.socket, { ...start, team: room.host.team });
+    send(room.guest.socket, { ...start, team: room.guest.team });
+    broadcast(room);
+    return;
+  }
 
   if (message.t === "input" && room.match) {
     room.match.setInput(team, {
@@ -162,6 +172,12 @@ function leave(socket: WebSocket): void {
   if (!seat) return;
   seats.delete(socket);
   const { room } = seat;
+  // Maç başlamadan arkadaş ayrılırsa oda açık kalır.
+  if (!room.match && room.guest?.socket === socket && room.host) {
+    room.guest = null;
+    send(room.host.socket, { t: "guest-left" });
+    return;
+  }
   const other = room.host?.socket === socket ? room.guest : room.host;
   if (room.host?.socket === socket) room.host = null;
   if (room.guest?.socket === socket) room.guest = null;

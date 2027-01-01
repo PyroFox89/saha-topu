@@ -46,7 +46,15 @@ const BASE_PITCH = {
 
 const PITCH = { ...BASE_PITCH };
 
-const MATCH_SECONDS = 180;
+const MINUTES = [1, 2, 4, 6, 8, 10];
+
+// a ve b: tribün renkleri, roof: dış çatı halkası, light: projektör rengi
+const STADIUMS = {
+  sb: { a: "#1a1b1f", b: "#eeeeee", roof: "#8d969e", light: "#ffffff", checker: false },
+  sl: { a: "#f5c518", b: "#1b3277", roof: "#b98f2a", light: "#fff2b0", checker: true },
+  ks: { a: "#c01c2e", b: "#f5b31a", roof: "#6e1420", light: "#ffd9a0", checker: false },
+};
+type StadiumId = keyof typeof STADIUMS;
 const SHOT_MIN = 460;
 const SHOT_MAX = 920;
 const SHOT_CHARGE = 0.85;
@@ -79,6 +87,12 @@ export function startGame(canvas: HTMLCanvasElement): void {
   const stick = must("#stick");
   const stickKnob = must("#stick-knob");
   const btnStart = must<HTMLButtonElement>("#btn-start");
+  const btnBegin = must<HTMLButtonElement>("#btn-begin");
+  const barBegin = must<HTMLButtonElement>("#bar-begin");
+  const btnPractice = must<HTMLButtonElement>("#btn-practice");
+  const lobbyBar = must("#lobby-bar");
+  const barCode = must("#bar-code");
+  const roomBig = must("#room-big");
   const btnHost = must<HTMLButtonElement>("#btn-host");
   const btnJoin = must<HTMLButtonElement>("#btn-join");
   const btnAgain = must<HTMLButtonElement>("#btn-again");
@@ -135,8 +149,17 @@ export function startGame(canvas: HTMLCanvasElement): void {
   let lastTouch: "home" | "away" | null = null;
   let restartTimer = 0;
   let online = false;
+  let role: "host" | "guest" | null = null; // lobideki yerimiz
+  let friendHere = false;
+  let practice = false;
+  let onlineScreen = false;
+  let minutes = Number(localStorage.getItem("saha-minutes") || "4");
+  if (!MINUTES.includes(minutes)) minutes = 4;
+  const savedStadium = localStorage.getItem("saha-stadium") || "";
+  let stadium: StadiumId = savedStadium in STADIUMS ? (savedStadium as StadiumId) : "sb";
   let link: GameLink | null = null;
   let lastFx = "";
+  let predictedKickAt = -Infinity; // yerelde çalınan son vuruş sesi
   let guestSnap: {
     ball: { x: number; y: number; vx: number; vy: number };
     actors: ReturnType<typeof packActor>[];
@@ -168,7 +191,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
   let state: MatchState = "menu";
   let homeScore = 0;
   let awayScore = 0;
-  let timeLeft = MATCH_SECONDS;
+  let timeLeft = 0;
   let goalTimer = 0;
   let lastTs = 0;
   let stepCarry = 0;
@@ -237,7 +260,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
   must("#btn-home-end").addEventListener("click", goMenu);
   teamHomeBtn.addEventListener("click", () => selectTeam("home"));
   teamAwayBtn.addEventListener("click", () => selectTeam("away"));
-  for (const button of document.querySelectorAll<HTMLButtonElement>(".mode-pick")) {
+  for (const button of document.querySelectorAll<HTMLButtonElement>(".size-pick")) {
     button.addEventListener("click", () => selectSize(Number(button.dataset.size)));
   }
   btnStart.addEventListener("click", () => {
@@ -245,6 +268,40 @@ export function startGame(canvas: HTMLCanvasElement): void {
     online = false;
     beginMatch();
   });
+  must("#btn-solo").addEventListener("click", () => openSetup(false));
+  must("#btn-online").addEventListener("click", () => openSetup(true));
+  must("#btn-cosmetics").addEventListener("click", () => showScreen("cosmetics"));
+  must("#btn-stadiums").addEventListener("click", () => showScreen("stadiums"));
+  must("#btn-back-cosmetics").addEventListener("click", () => showScreen("home"));
+  must("#btn-back-stadiums").addEventListener("click", () => showScreen("cosmetics"));
+  must("#btn-back-setup").addEventListener("click", () => {
+    closeNet();
+    showScreen("home");
+  });
+  for (const button of document.querySelectorAll<HTMLButtonElement>(".minute-pick")) {
+    button.addEventListener("click", () => selectMinutes(Number(button.dataset.min)));
+  }
+  for (const button of document.querySelectorAll<HTMLButtonElement>(".stadium-pick")) {
+    button.addEventListener("click", () => selectStadium(button.dataset.stadium as StadiumId));
+  }
+  btnBegin.addEventListener("click", requestStart);
+  barBegin.addEventListener("click", requestStart);
+  btnPractice.addEventListener("click", () => {
+    practice = true;
+    beginMatch();
+    refreshLobby();
+  });
+  must("#bar-lobby").addEventListener("click", () => {
+    practice = false;
+    state = "menu";
+    overlay.classList.remove("hidden");
+    showScreen("setup");
+    refreshLobby();
+  });
+  selectMinutes(minutes);
+  timeLeft = minutes * 60;
+  updateHud();
+  selectStadium(stadium);
   btnHost.addEventListener("click", openRoom);
   btnJoin.addEventListener("click", enterRoom);
   btnAgain.addEventListener("click", () => {
@@ -320,6 +377,63 @@ export function startGame(canvas: HTMLCanvasElement): void {
     btnMenu.setAttribute("aria-expanded", "false");
     endOverlay.classList.add("hidden");
     overlay.classList.remove("hidden");
+    showScreen("home");
+  }
+
+  function showScreen(name: "home" | "setup" | "cosmetics" | "stadiums"): void {
+    for (const screen of document.querySelectorAll<HTMLElement>(".screen")) {
+      screen.classList.toggle("hidden", screen.id !== `screen-${name}`);
+    }
+  }
+
+  function openSetup(forOnline: boolean): void {
+    onlineScreen = forOnline;
+    must("#setup-title").textContent = forOnline ? "Çevrim içi" : "Tek başına";
+    must("#online-box").classList.toggle("hidden", !forOnline);
+    btnStart.classList.toggle("hidden", forOnline);
+    lobbyStatus.textContent = "";
+    refreshLobby();
+    showScreen("setup");
+  }
+
+  function selectMinutes(value: number): void {
+    minutes = value;
+    localStorage.setItem("saha-minutes", String(value));
+    for (const button of document.querySelectorAll<HTMLButtonElement>(".minute-pick")) {
+      button.classList.toggle("selected", Number(button.dataset.min) === value);
+    }
+  }
+
+  function selectStadium(id: StadiumId): void {
+    stadium = id;
+    localStorage.setItem("saha-stadium", id);
+    for (const button of document.querySelectorAll<HTMLButtonElement>(".stadium-pick")) {
+      button.classList.toggle("selected", button.dataset.stadium === id);
+    }
+  }
+
+  function requestStart(): void {
+    if (role !== "host" || !friendHere) return;
+    link?.send({ t: "begin", size: squadSize, keepers: keepersEnabled, bots: botEnabled, minutes });
+  }
+
+  // Lobideki düğmeler, kod ve üstteki şerit.
+  function refreshLobby(): void {
+    const inRoom = role !== null;
+    const canStart = role === "host" && friendHere;
+    btnBegin.classList.toggle("hidden", !onlineScreen);
+    btnBegin.disabled = barBegin.disabled = !canStart;
+    barBegin.classList.toggle("hidden", role === "guest");
+    btnPractice.classList.toggle("hidden", !inRoom);
+    roomBig.classList.toggle("hidden", !inRoom || !roomBig.textContent);
+    lobbyBar.classList.toggle("hidden", !inRoom || !practice);
+    barCode.textContent = `Oda: ${roomBig.textContent}${friendHere ? " · arkadaşın hazır" : ""}`;
+    must<HTMLButtonElement>("#btn-host").disabled = inRoom;
+    must<HTMLButtonElement>("#btn-join").disabled = inRoom;
+    teamHomeBtn.disabled = teamAwayBtn.disabled = inRoom;
+    // Maç ayarlarını oda kurucusu belirler.
+    for (const el of document.querySelectorAll<HTMLButtonElement>(".size-pick, .minute-pick")) el.disabled = role === "guest";
+    botToggle.disabled = keeperToggle.disabled = role === "guest";
   }
 
   function selectTeam(team: "home" | "away"): void {
@@ -332,7 +446,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
   function selectSize(size: number): void {
     squadSize = clampSize(size);
     localStorage.setItem("saha-size", String(squadSize));
-    for (const button of document.querySelectorAll<HTMLButtonElement>(".mode-pick")) {
+    for (const button of document.querySelectorAll<HTMLButtonElement>(".size-pick")) {
       button.classList.toggle("selected", Number(button.dataset.size) === squadSize);
     }
   }
@@ -395,25 +509,31 @@ export function startGame(canvas: HTMLCanvasElement): void {
     clockOffset = Infinity;
     lastFx = "";
     old?.close();
+    role = null;
+    friendHere = false;
+    practice = false;
+    roomBig.textContent = "";
+    refreshLobby();
   }
 
   function onLinkClosed(): void {
-    if (!online) return;
-    banner = "Bağlantı koptu";
-    bannerTimer = 2;
-    lobbyStatus.textContent = "Bağlantı koptu. Yeni oda kur veya koda tekrar katıl.";
-    if (state === "play" || state === "goal" || state === "restart" || state === "ended") {
-      state = "menu";
-      overlay.classList.remove("hidden");
-      endOverlay.classList.add("hidden");
-    }
+    const playing = online || practice;
     online = false;
     link = null;
+    closeNet();
+    lobbyStatus.textContent = "Bağlantı koptu. Yeni oda kur veya koda tekrar katıl.";
+    if (!playing) return;
+    banner = "Bağlantı koptu";
+    bannerTimer = 2;
+    state = "menu";
+    overlay.classList.remove("hidden");
+    endOverlay.classList.add("hidden");
+    showScreen("setup");
   }
 
   function openRoom(): void {
     closeNet();
-    online = true;
+    online = false;
     lobbyStatus.textContent = "Sunucuya bağlanıyor. İlk açılış bir dakika sürebilir.";
     link = connectGame((message) => onServerMessage(message), () => {
       link?.send({
@@ -437,7 +557,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
       return;
     }
     closeNet();
-    online = true;
+    online = false;
     lobbyStatus.textContent = "Sunucuya bağlanıyor. İlk açılış bir dakika sürebilir.";
     link = connectGame((message) => onServerMessage(message), () => {
       link?.send({ t: "join", code, team: myTeam });
@@ -451,10 +571,41 @@ export function startGame(canvas: HTMLCanvasElement): void {
 
   function onServerMessage(message: NetMessage): void {
     if (message.t === "room") {
-      lobbyStatus.textContent = `Oda kodu: ${message.code}. Rakip bekleniyor.`;
+      role = "host";
+      roomBig.textContent = message.code;
+      lobbyStatus.textContent = "Kodu arkadaşına söyle. Gelince sağ üstten maçı başlat.";
+      refreshLobby();
+      return;
+    }
+    if (message.t === "joined") {
+      friendHere = true;
+      lobbyStatus.textContent = "Arkadaşın geldi. Maçı başlatabilirsin.";
+      refreshLobby();
+      return;
+    }
+    if (message.t === "waiting") {
+      role = "guest";
+      friendHere = true;
+      myTeam = message.team;
+      selectTeam(myTeam);
+      roomBig.textContent = roomInput.value.trim().toUpperCase();
+      lobbyStatus.textContent = message.reassigned
+        ? "Aynı takım seçildi, diğer takıma geçtin. Kurucu maçı başlatacak."
+        : "Odadasın. Kurucu maçı başlatacak.";
+      refreshLobby();
+      return;
+    }
+    if (message.t === "guest-left") {
+      friendHere = false;
+      lobbyStatus.textContent = "Arkadaşın ayrıldı. Kod hâlâ geçerli.";
+      refreshLobby();
       return;
     }
     if (message.t === "start") {
+      online = true;
+      practice = false;
+      refreshLobby();
+      selectMinutes(message.minutes);
       myTeam = message.team;
       keepersEnabled = message.keepers;
       botEnabled = message.bots;
@@ -463,10 +614,6 @@ export function startGame(canvas: HTMLCanvasElement): void {
       syncBotControls();
       syncKeeperControls();
       beginMatch();
-      if (message.reassigned) {
-        banner = "Aynı takım seçildi, diğer takıma geçtin";
-        bannerTimer = 1.6;
-      }
       return;
     }
     if (message.t === "state") {
@@ -486,6 +633,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
       endOverlay.classList.add("hidden");
       online = false;
       closeNet();
+      showScreen("setup");
     }
   }
 
@@ -510,6 +658,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
       scored: "home" | "away" | null;
       fx: "kick" | "bounce" | "net" | null;
       fxPower: number;
+      fxBy: "home" | "away" | null;
     };
     if (data.time <= lastHostTime) return;
     lastHostTime = data.time;
@@ -548,7 +697,12 @@ export function startGame(canvas: HTMLCanvasElement): void {
       const key = `${data.time}:${data.fx}`;
       if (key !== lastFx) {
         lastFx = key;
-        if (data.fx === "kick") playKickSound(data.fxPower || 0.4);
+        if (data.fx === "kick") {
+          // Kendi vuruşumuzun sesi zaten çaldıysa sunucudan gelince tekrar çalma.
+          const heard = data.fxBy === myTeam && performance.now() - predictedKickAt < 1000;
+          if (heard) predictedKickAt = -Infinity;
+          else playKickSound(data.fxPower || 0.4);
+        }
         else if (data.fx === "bounce") playBounceSound(data.fxPower || 0.4);
         else netImpact(data.fxPower || 0.6);
       }
@@ -579,7 +733,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
   function beginMatch(): void {
     homeScore = 0;
     awayScore = 0;
-    timeLeft = MATCH_SECONDS;
+    timeLeft = minutes * 60;
     banner = "";
     shotHeld = false;
     shotCharge = 0;
@@ -697,7 +851,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
       return;
     }
 
-    timeLeft = Math.max(0, timeLeft - dt);
+    if (!practice) timeLeft = Math.max(0, timeLeft - dt);
     if (shotHeld) {
       shotHold += dt;
       shotCharge = Math.min(1, Math.max(0, shotHold - TAP_SHOT) / SHOT_CHARGE);
@@ -799,6 +953,12 @@ export function startGame(canvas: HTMLCanvasElement): void {
       wantPass = false;
     }
     const now = performance.now();
+    // Top menzildeyse vuruş sesini sunucuyu beklemeden çal.
+    if (kick && state === "play" && now - predictedKickAt > 300 &&
+        Math.hypot(ball.x - actor.x, ball.y - actor.y) <= actor.r + ball.r + SHOT_REACH * reachScale()) {
+      predictedKickAt = now;
+      playKickSound(kick === "shot" ? power / pace(SHOT_MAX) : kick === "pass" ? 0.35 : 0.22);
+    }
     if (!kick && now - lastInputAt < 33) return;
     lastInputAt = now;
     link.send({
@@ -1395,7 +1555,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
     const w = PITCH.w + pad * 2;
     const h = PITCH.h + pad * 2;
     const scale = Math.min(view.scale * view.dpr, Math.sqrt(5_000_000 / (w * h)));
-    const key = `${pitchScale}:${scale}`;
+    const key = `${pitchScale}:${scale}:${stadium}`;
     if (key !== layerKey) {
       layerKey = key;
       const screen = ctx;
@@ -1428,32 +1588,60 @@ export function startGame(canvas: HTMLCanvasElement): void {
     const outerTop = -pad;
     const outerRight = PITCH.w + pad;
     const outerBottom = PITCH.h + pad;
-    ctx.fillStyle = "#2c3338";
+    const theme = STADIUMS[stadium];
+    ctx.fillStyle = theme.roof;
     ctx.fillRect(outerLeft, outerTop, outerRight - outerLeft, outerBottom - outerTop);
     ctx.fillStyle = "#3d474e";
     ctx.fillRect(outerLeft + 18 * pitchScale, outerTop + 18 * pitchScale, outerRight - outerLeft - 36 * pitchScale, outerBottom - outerTop - 36 * pitchScale);
 
-    const cell = 24 * pitchScale;
+    // Tribün: üst üste binen sıralar, merdiven boşlukları ve farklı farklı insanlar.
+    const cell = 22 * pitchScale;
+    const row = 20 * pitchScale;
     const cheering = frame > 0;
     const stand = 18 * pitchScale;
-    const fanLeft = Math.max(outerLeft + stand, viewBox.left - cell);
-    const fanTop = Math.max(outerTop + stand, viewBox.top - cell);
+    const fanLeft = Math.max(outerLeft + stand, viewBox.left - cell * 2);
+    const fanTop = Math.max(outerTop + stand, viewBox.top - cell * 2);
     const fanRight = Math.min(outerRight - stand, viewBox.right + cell);
     const fanBottom = Math.min(outerBottom - stand, viewBox.bottom + cell);
-    const startX = Math.floor(fanLeft / cell) * cell;
-    const startY = Math.floor(fanTop / cell) * cell;
-    for (let y = startY; y < fanBottom; y += cell) {
-      for (let x = startX; x < fanRight; x += cell) {
+    const apron = 14 * pitchScale;
+    for (let iy = Math.floor(fanTop / row); iy * row < fanBottom; iy += 1) {
+      const y = iy * row;
+      const shift = (iy & 1) * cell * 0.5;
+      // Basamak: açık kenar ve altındaki gölge derinlik verir.
+      ctx.fillStyle = "#56616a";
+      ctx.fillRect(fanLeft, y + row - 5 * pitchScale, fanRight - fanLeft, 2 * pitchScale);
+      ctx.fillStyle = "#252c31";
+      ctx.fillRect(fanLeft, y + row - 3 * pitchScale, fanRight - fanLeft, 3 * pitchScale);
+      for (let ix = Math.floor(fanLeft / cell) - 1; ix * cell < fanRight; ix += 1) {
+        const x = ix * cell + shift;
         const cx = x + cell * 0.5;
         const cy = y + cell * 0.5;
-        const onPitch = cx > -8 && cx < PITCH.w + 8 && cy > -8 && cy < PITCH.h + 8;
-        if (onPitch) continue;
-        const ix = Math.round(x / cell);
-        const iy = Math.round(y / cell);
-        // Golde her taraftar farklı zamanda zıplar.
-        const jump = cheering ? Math.abs(Math.sin(frame * 1.6 + ix * 1.7 + iy * 2.3)) * cell * 0.4 : 0;
-        ctx.drawImage(fanSprite(fanColor(ix, iy), cheering), x, y - jump, cell, cell);
+        if (cx > -apron && cx < PITCH.w + apron && cy > -apron && cy < PITCH.h + apron) continue;
+        if (((ix % 11) + 11) % 11 === 0) {
+          ctx.fillStyle = "#6b757d";
+          ctx.fillRect(x + cell * 0.2, y + row * 0.45, cell * 0.6, 3 * pitchScale);
+          continue;
+        }
+        // Bazı koltuklar boş.
+        if (fanRandom(ix, iy, 1) < 0.05) {
+          ctx.fillStyle = Math.floor(ix / 11) % 2 === 0 ? theme.a : theme.b;
+          ctx.fillRect(x + cell * 0.25, y + row * 0.4, cell * 0.5, row * 0.45);
+          continue;
+        }
+        const excited = cheering && fanRandom(ix, iy, 2) < 0.85;
+        const jump = excited ? Math.abs(Math.sin(frame * 1.6 + ix * 1.7 + iy * 2.3)) * cell * 0.35 : 0;
+        const dx = (fanRandom(ix, iy, 3) - 0.5) * cell * 0.18;
+        const size = cell * (1.12 + fanRandom(ix, iy, 4) * 0.2);
+        ctx.drawImage(fanSprite(ix, iy, cx, excited), x + dx - (size - cell) / 2, y - jump - (size - cell), size, size);
+        // Arada bir dalgalanan takım bayrağı.
+        if (fanRandom(ix, iy, 5) < 0.025) drawFlag(x + cell * 0.8, y - jump, cell, cx, cheering ? frame : 0);
       }
+    }
+
+    // Çatıdaki projektörler.
+    ctx.fillStyle = theme.light;
+    for (let x = outerLeft + 40 * pitchScale; x < outerRight; x += 120 * pitchScale) {
+      for (const y of [outerTop + 5 * pitchScale, outerBottom - 13 * pitchScale]) ctx.fillRect(x, y, 30 * pitchScale, 8 * pitchScale);
     }
 
     ctx.strokeStyle = "#d5ddd8";
@@ -1461,51 +1649,111 @@ export function startGame(canvas: HTMLCanvasElement): void {
     ctx.strokeRect(-10 * pitchScale, -10 * pitchScale, PITCH.w + 20 * pitchScale, PITCH.h + 20 * pitchScale);
   }
 
-  // Karton adam bir kez çizilip saklanır; binlerce taraftar oyunu kasmasın.
-  function fanSprite(color: string, armsUp: boolean): HTMLCanvasElement {
-    const key = `${color}${armsUp}`;
+  function fanRandom(ix: number, iy: number, salt: number): number {
+    const n = Math.sin(ix * 12.9898 + iy * 78.233 + salt * 37.719) * 43758.5453;
+    return n - Math.floor(n);
+  }
+
+  // Merdivenler arasındaki bloklar sırayla iki stad rengini giyer.
+  function teamColors(x: number): string[] {
+    const { a, b } = STADIUMS[stadium];
+    const block = Math.floor(x / (22 * pitchScale * 11));
+    return Math.abs(block) % 2 === 0 ? [a, a, a, b] : [b, b, b, a];
+  }
+
+  function drawFlag(x: number, y: number, cell: number, cx: number, frame: number): void {
+    const colors = teamColors(cx);
+    const wave = (frame === 2 ? -1 : 1) * cell * 0.16;
+    ctx.strokeStyle = "#cfd6da";
+    ctx.lineWidth = cell * 0.07;
+    ctx.beginPath();
+    ctx.moveTo(x, y + cell * 0.6);
+    ctx.lineTo(x, y - cell * 0.55);
+    ctx.stroke();
+    ctx.fillStyle = colors[0];
+    ctx.beginPath();
+    ctx.moveTo(x, y - cell * 0.55);
+    ctx.quadraticCurveTo(x + cell * 0.4, y - cell * 0.55 + wave, x + cell * 0.85, y - cell * 0.5);
+    ctx.lineTo(x + cell * 0.85, y - cell * 0.1);
+    ctx.quadraticCurveTo(x + cell * 0.4, y - cell * 0.15 + wave, x, y - cell * 0.15);
+    ctx.fill();
+  }
+
+  // Her görünüm bir kez çizilip saklanır; binlerce taraftar oyunu kasmasın.
+  function fanSprite(ix: number, iy: number, x: number, armsUp: boolean): HTMLCanvasElement {
+    const pick = (list: string[], salt: number) => list[Math.floor(fanRandom(ix, iy, salt) * list.length)];
+    const plain = fanRandom(ix, iy, 6) < 0.12;
+    const shirt = pick(plain ? ["#3b4046", "#8a8f94", "#55504a"] : teamColors(x), 7);
+    const skin = pick(["#f1c7a0", "#e0a87e", "#c68a62", "#9a6544"], 8);
+    const hair = pick(["#171310", "#171310", "#3a2417", "#6b4423", "#c9a15a", "#8d8d8d"], 9);
+    // 0 kısa saç, 1 uzun saç, 2 şapka, 3 kel
+    const style = Math.floor(fanRandom(ix, iy, 10) * 4);
+    const scarf = !plain && fanRandom(ix, iy, 11) < 0.25 ? teamColors(x)[3] : "";
+    const key = `${shirt}${skin}${hair}${style}${scarf}${armsUp}`;
     const cached = fanSprites.get(key);
     if (cached) return cached;
     const sprite = document.createElement("canvas");
-    sprite.width = 32;
-    sprite.height = 32;
+    sprite.width = 48;
+    sprite.height = 48;
     const g = sprite.getContext("2d")!;
     g.lineCap = "round";
-    g.strokeStyle = color;
-    g.lineWidth = 4;
+    const oval = (color: string, cx: number, cy: number, rx: number, ry: number, from = 0, to = Math.PI * 2) => {
+      g.fillStyle = color;
+      g.beginPath();
+      g.ellipse(cx, cy, rx, ry, 0, from, to);
+      g.fill();
+    };
+    const line = (color: string, width: number, points: number[]) => {
+      g.strokeStyle = color;
+      g.lineWidth = width;
+      g.beginPath();
+      g.moveTo(points[0], points[1]);
+      for (let i = 2; i < points.length; i += 2) g.lineTo(points[i], points[i + 1]);
+      g.stroke();
+    };
+    if (style === 1) oval(hair, 24, 20, 10, 12);
+    // Gövde: yuvarlak omuzlar ve bir yanda gölge.
+    g.fillStyle = shirt;
     g.beginPath();
-    const hand = armsUp ? 6 : 24;
-    g.moveTo(10, 18);
-    g.lineTo(4, hand);
-    g.moveTo(22, 18);
-    g.lineTo(28, hand);
-    g.stroke();
-    g.fillStyle = color;
-    g.fillRect(9, 15, 14, 13);
-    g.fillStyle = "#3a2417";
-    g.fillRect(12, 27, 3, 5);
-    g.fillRect(17, 27, 3, 5);
-    g.fillStyle = "#e8b98c";
-    g.beginPath();
-    g.arc(16, 9, 6, 0, Math.PI * 2);
+    g.moveTo(11, 48);
+    g.quadraticCurveTo(10, 27, 24, 26);
+    g.quadraticCurveTo(38, 27, 37, 48);
     g.fill();
-    g.fillStyle = "#1b1f1c";
-    g.fillRect(13, 8, 2, 2);
-    g.fillRect(17, 8, 2, 2);
+    g.fillStyle = "rgba(0,0,0,0.22)";
+    g.beginPath();
+    g.moveTo(26, 27);
+    g.quadraticCurveTo(38, 28, 37, 48);
+    g.lineTo(29, 48);
+    g.fill();
+    // Kollar: sevinirken havada, otururken yanda.
+    for (const side of [-1, 1]) {
+      const arm = armsUp ? [24 + side * 10, 31, 24 + side * 17, 24, 24 + side * 15, 10] : [24 + side * 11, 32, 24 + side * 14, 40, 24 + side * 7, 45];
+      line(shirt, 6, arm.slice(0, 4));
+      line(skin, 4, arm.slice(2));
+    }
+    oval(skin, 24, 24, 3.5, 4);
+    oval(skin, 24, 17, 8, 9);
+    if (style === 0 || style === 1) oval(hair, 24, 14, 8.6, 7, Math.PI, Math.PI * 2);
+    if (style === 2) {
+      oval(teamColors(x)[0], 24, 13, 9, 7.5, Math.PI, Math.PI * 2);
+      line(teamColors(x)[2], 2.5, [15, 13, 33, 13]);
+    }
+    oval("#241a14", 21, 17, 1.2, 1.5);
+    oval("#241a14", 27, 17, 1.2, 1.5);
+    if (armsUp) oval("#5a231d", 24, 22, 2.4, 2.2);
+    else line("#8a4b3c", 1.2, [22, 22, 26, 22]);
+    if (scarf) {
+      if (armsUp) {
+        line(scarf, 5, [9, 9, 39, 9]);
+        line(shirt, 5, [18, 9, 22, 9]);
+        line(shirt, 5, [28, 9, 32, 9]);
+      } else {
+        line(scarf, 4, [17, 27, 24, 30, 31, 27]);
+        line(scarf, 4, [29, 29, 30, 40]);
+      }
+    }
     fanSprites.set(key, sprite);
     return sprite;
-  }
-
-  function fanColor(ix: number, iy: number): string {
-    const n = Math.sin(ix * 12.9898 + iy * 78.233) * 43758.5453;
-    const f = n - Math.floor(n);
-    if (f < 0.1) return "#4a4038";
-    const palette = ix < 0
-      ? ["#2f6fe0", "#d7e7ff", "#f4f7f2", "#1d3f86", "#f0c14b", "#c9845a"]
-      : ix * 24 * pitchScale > PITCH.w
-        ? ["#d64545", "#ffd6d6", "#f4f7f2", "#7a2424", "#f0c14b", "#c9845a"]
-        : ["#2f6fe0", "#d64545", "#f4f7f2", "#f0c14b", "#3d8b4a", "#c9845a", "#efe6d2"];
-    return palette[Math.floor(f * palette.length) % palette.length];
   }
 
   function drawPitch(): void {
@@ -1516,8 +1764,10 @@ export function startGame(canvas: HTMLCanvasElement): void {
     for (let x = stripeStart; x < stripeEnd; x += stripeW) {
       ctx.fillStyle = x / stripeW % 2 === 0 ? "#218242" : "#1c7538";
       ctx.fillRect(x, 0, stripeW, PITCH.h);
-      ctx.fillStyle = "rgba(255,255,255,0.035)";
-      for (let y = 0; y < PITCH.h; y += stripeW * 2) ctx.fillRect(x, y, stripeW, stripeW);
+      const checker = STADIUMS[stadium].checker;
+      ctx.fillStyle = checker ? "rgba(255,255,255,0.09)" : "rgba(255,255,255,0.035)";
+      const first = checker && (x / stripeW) % 2 !== 0 ? stripeW : 0;
+      for (let y = first; y < PITCH.h; y += stripeW * 2) ctx.fillRect(x, y, stripeW, Math.min(stripeW, PITCH.h - y));
     }
     ctx.strokeStyle = "rgba(244,247,242,0.9)";
     ctx.lineWidth = 4 * pitchScale;
