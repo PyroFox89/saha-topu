@@ -51,7 +51,7 @@ const SHOT_CHARGE = 0.85;
 const PASS_POWER = 250;
 const DRIBBLE_POWER = 150;
 const TAP_SHOT = 0.22;
-const SHOT_REACH = 54;
+const SHOT_REACH = 8; // sadece top değerken vurulur
 const NET_COLS = 5;
 const NET_ROWS = 8;
 const BALL_FRICTION = 1.45;
@@ -59,8 +59,8 @@ const SHOT_FRICTION = 0.42;
 const PLAYER_ACCEL = 1200;
 const PLAYER_MAX = 168;
 const SPRINT_MAX = 248;
-const BOT_MAX = 142;
-const KEEPER_MAX = 128;
+const BOT_MAX = 185;
+const KEEPER_MAX = 135;
 const PUSH = 1.12;
 
 export function startGame(canvas: HTMLCanvasElement): void {
@@ -155,6 +155,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
   let remoteSeen = false;
   let shotIgnore: Actor | null = null;
   let shotIgnoreTimer = 0;
+  let cornerTime = 0;
   let actors = [home, bot, keeper, homeKeeper];
   let pitchScale = 1;
   let leftNet = makeNet(true);
@@ -663,6 +664,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
     stepBall(dt);
     hitNets();
     checkGoal(dt);
+    checkCorner(dt);
 
     if (timeLeft <= 0) finishMatch();
   }
@@ -807,7 +809,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
           const intent = thinkBot(actor, ball, foe, goalX, PITCH.h / 2);
           accelerate(actor, intent.ax, intent.ay, pace(BOT_MAX), dt);
           actor.facing = intent.face;
-          if (intent.shoot) tryShot(actor, pace(620));
+          if (intent.shoot) tryShot(actor, pace(760));
         } else {
           holdShape(actor, dt);
         }
@@ -863,19 +865,14 @@ export function startGame(canvas: HTMLCanvasElement): void {
     if (dist > actor.r + ball.r + SHOT_REACH * reachScale()) return false;
     const dirX = Math.cos(actor.facing);
     const dirY = Math.sin(actor.facing);
+    shotIgnore = actor;
+    shotIgnoreTimer = 1.2;
     lastTouch = actor.team;
-    const ahead = (ball.x - actor.x) * dirX + (ball.y - actor.y) * dirY;
-    if (ahead < actor.r + ball.r) {
-      ball.x = actor.x + dirX * (actor.r + ball.r + 2);
-      ball.y = actor.y + dirY * (actor.r + ball.r + 2);
-    }
     ball.vx = dirX * power + actor.vx * 0.15;
     ball.vy = dirY * power + actor.vy * 0.15;
     shotRoll = 1.6;
     playKickSound(power / pace(SHOT_MAX));
-    actor.kickCooldown = actor === bot ? 0.7 : 0.38;
-    shotIgnore = actor;
-    shotIgnoreTimer = 0.28;
+    actor.kickCooldown = actor === bot ? 0.45 : 0.38;
     return true;
   }
 
@@ -885,6 +882,8 @@ export function startGame(canvas: HTMLCanvasElement): void {
     if (dist > actor.r + ball.r + SHOT_REACH * reachScale()) return false;
     const dirX = Math.cos(actor.facing);
     const dirY = Math.sin(actor.facing);
+    shotIgnore = actor;
+    shotIgnoreTimer = 1.2;
     lastTouch = actor.team;
     ball.vx = dirX * pace(PASS_POWER) + actor.vx * 0.35;
     ball.vy = dirY * pace(PASS_POWER) + actor.vy * 0.35;
@@ -899,6 +898,8 @@ export function startGame(canvas: HTMLCanvasElement): void {
     if (dist > actor.r + ball.r + SHOT_REACH * reachScale()) return false;
     const dirX = Math.cos(actor.facing);
     const dirY = Math.sin(actor.facing);
+    shotIgnore = actor;
+    shotIgnoreTimer = 1.2;
     lastTouch = actor.team;
     ball.vx = dirX * pace(DRIBBLE_POWER) + actor.vx * 0.45;
     ball.vy = dirY * pace(DRIBBLE_POWER) + actor.vy * 0.45;
@@ -908,11 +909,16 @@ export function startGame(canvas: HTMLCanvasElement): void {
   }
 
   function pushBall(actor: Actor): void {
-    if (actor === shotIgnore && shotIgnoreTimer > 0) return;
-    const dx = ball.x - actor.x;
+        const dx = ball.x - actor.x;
     const dy = ball.y - actor.y;
     const dist = Math.hypot(dx, dy) || 0.0001;
     const reach = actor.r + ball.r + (actor.jump > 0 ? 14 : 0);
+    if (actor === shotIgnore) {
+      // Top vuran oyuncudan ayrılana kadar çarpışma yok.
+      const leaving = dx * ball.vx + dy * ball.vy >= 0;
+      if (shotIgnoreTimer > 0 && (dist < reach || !leaving)) return;
+      shotIgnore = null;
+    }
     if (dist >= reach) return;
     const nx = dx / dist;
     const ny = dy / dist;
@@ -1027,6 +1033,22 @@ export function startGame(canvas: HTMLCanvasElement): void {
     if (bounceCool > 0 || Math.abs(speed) < 70) return;
     bounceCool = 0.08;
     playBounceSound(Math.min(1, Math.abs(speed) / 700));
+  }
+
+  function checkCorner(dt: number): void {
+    const near = pace(75);
+    const atX = ball.x < PITCH.margin + near || ball.x > PITCH.w - PITCH.margin - near;
+    const atY = ball.y < PITCH.margin + near || ball.y > PITCH.h - PITCH.margin - near;
+    if (state !== "play" || !atX || !atY) {
+      cornerTime = 0;
+      return;
+    }
+    cornerTime += dt;
+    if (cornerTime < 2.5) return;
+    cornerTime = 0;
+    resetKickoff();
+    banner = "Top sıkıştı, ortadan başla";
+    bannerTimer = 1.2;
   }
 
   function checkGoal(dt: number): void {
@@ -1280,7 +1302,6 @@ export function startGame(canvas: HTMLCanvasElement): void {
     drawPitch();
     drawBall();
     for (const actor of liveActors()) drawActor(actor);
-    if (state === "play") drawShotHint();
     ctx.restore();
     drawBanner();
     if (online) {
@@ -1664,16 +1685,6 @@ export function startGame(canvas: HTMLCanvasElement): void {
       ctx.arc(x + Math.cos(a) * r * 0.76, y + Math.sin(a) * r * 0.76, r * 0.17, 0, Math.PI * 2);
       ctx.fill();
     }
-  }
-
-  function drawShotHint(): void {
-    const dist = Math.hypot(ball.x - me().x, ball.y - me().y);
-    if (dist > me().r + ball.r + SHOT_REACH * reachScale()) return;
-    ctx.beginPath();
-    ctx.strokeStyle = "rgba(240, 193, 75, 0.85)";
-    ctx.lineWidth = 2;
-    ctx.arc(ball.x, ball.y, ball.r + 8, 0, Math.PI * 2);
-    ctx.stroke();
   }
 
   function drawBanner(): void {

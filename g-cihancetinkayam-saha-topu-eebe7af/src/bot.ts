@@ -27,12 +27,12 @@ type RivalView = {
   y: number;
 };
 
-const SHOT_REACH = 34;
+const SHOT_REACH = 8;
 
 export function thinkBot(
   bot: BotView,
   ball: BallView,
-  rival: RivalView,
+  _rival: RivalView,
   attackGoalX: number,
   goalY: number,
 ): BotIntent {
@@ -43,7 +43,6 @@ export function thinkBot(
   const nearBall = dist < bot.r + ball.r + SHOT_REACH;
   const attackDir = attackGoalX < bot.x ? -1 : 1;
   const distToGoal = Math.abs(bot.x - attackGoalX);
-  const rivalNearBall = Math.hypot(rival.x - ball.x, rival.y - ball.y) < 140;
   const ballComingHome = ball.vx * attackDir < -40;
 
   // Stay on the goal side of the ball so a push sends it toward the net.
@@ -58,11 +57,6 @@ export function thinkBot(
     ty = ballY;
   }
 
-  if (rivalNearBall && !ballComingHome) {
-    tx = (ballX + rival.x) / 2 - attackDir * 8;
-    ty = (ballY + rival.y) / 2;
-  }
-
   if (ballComingHome && dist > 40) {
     tx = ballX;
     ty = ballY;
@@ -71,7 +65,7 @@ export function thinkBot(
   const dx = tx - bot.x;
   const dy = ty - bot.y;
   const len = Math.hypot(dx, dy) || 1;
-  const linedUp = Math.abs(bot.y - goalY) < 400 && distToGoal < 720;
+  const linedUp = Math.abs(bot.y - goalY) < 550 && distToGoal < 1600;
   const behindBall = bot.x * attackDir <= ball.x * attackDir + 6;
 
   return {

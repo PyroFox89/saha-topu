@@ -56,14 +56,14 @@ const SHOT_MIN = 460;
 const SHOT_MAX = 920;
 const PASS_POWER = 250;
 const DRIBBLE_POWER = 150;
-const SHOT_REACH = 54;
+const SHOT_REACH = 8; // sadece top değerken vurulur
 const BALL_FRICTION = 1.45;
 const SHOT_FRICTION = 0.42;
 const PLAYER_ACCEL = 1200;
 const PLAYER_MAX = 168;
 const SPRINT_MAX = 248;
-const BOT_MAX = 142;
-const KEEPER_MAX = 128;
+const BOT_MAX = 185;
+const KEEPER_MAX = 135;
 const PUSH = 1.12;
 
 export function clampSize(value: number): number {
@@ -127,6 +127,7 @@ export class Match {
   private lastTouch: Team | null = null;
   private shotIgnore: Actor | null = null;
   private shotIgnoreTimer = 0;
+  private cornerTime = 0;
   private shotRoll = 0;
   private bounceCool = 0;
   private netGoal: "left" | "right" | null = null;
@@ -280,6 +281,7 @@ export class Match {
     for (const actor of this.liveActors()) this.pushBall(actor);
     this.stepBall(dt);
     this.checkGoal(dt);
+    this.checkCorner(dt);
     if (this.timeLeft <= 0 && this.state === "play") this.state = "ended";
   }
 
@@ -389,7 +391,7 @@ export class Match {
           const intent = thinkBot(actor, this.ball, foe, goalX, this.pitch.h / 2);
           this.accelerate(actor, intent.ax, intent.ay, this.pace(BOT_MAX), dt);
           actor.facing = intent.face;
-          if (intent.shoot) this.tryShot(actor, this.pace(620));
+          if (intent.shoot) this.tryShot(actor, this.pace(760));
         } else this.holdShape(actor, dt);
       }
     }
@@ -437,18 +439,13 @@ export class Match {
     if (dist > actor.r + this.ball.r + SHOT_REACH * this.reachScale()) return false;
     const dirX = Math.cos(actor.facing);
     const dirY = Math.sin(actor.facing);
+    this.shotIgnore = actor;
+    this.shotIgnoreTimer = 1.2;
     this.lastTouch = actor.team;
-    const ahead = (this.ball.x - actor.x) * dirX + (this.ball.y - actor.y) * dirY;
-    if (ahead < actor.r + this.ball.r) {
-      this.ball.x = actor.x + dirX * (actor.r + this.ball.r + 2);
-      this.ball.y = actor.y + dirY * (actor.r + this.ball.r + 2);
-    }
     this.ball.vx = dirX * power + actor.vx * 0.15;
     this.ball.vy = dirY * power + actor.vy * 0.15;
     this.shotRoll = 1.6;
-    actor.kickCooldown = actor.human ? 0.38 : 0.7;
-    this.shotIgnore = actor;
-    this.shotIgnoreTimer = 0.28;
+    actor.kickCooldown = actor.human ? 0.38 : 0.45;
     this.fx = "kick";
     this.fxPower = power / this.pace(SHOT_MAX);
     return true;
@@ -460,6 +457,8 @@ export class Match {
     if (dist > actor.r + this.ball.r + SHOT_REACH * this.reachScale()) return false;
     const dirX = Math.cos(actor.facing);
     const dirY = Math.sin(actor.facing);
+    this.shotIgnore = actor;
+    this.shotIgnoreTimer = 1.2;
     this.lastTouch = actor.team;
     this.ball.vx = dirX * this.pace(PASS_POWER) + actor.vx * 0.35;
     this.ball.vy = dirY * this.pace(PASS_POWER) + actor.vy * 0.35;
@@ -475,6 +474,8 @@ export class Match {
     if (dist > actor.r + this.ball.r + SHOT_REACH * this.reachScale()) return false;
     const dirX = Math.cos(actor.facing);
     const dirY = Math.sin(actor.facing);
+    this.shotIgnore = actor;
+    this.shotIgnoreTimer = 1.2;
     this.lastTouch = actor.team;
     this.ball.vx = dirX * this.pace(DRIBBLE_POWER) + actor.vx * 0.45;
     this.ball.vy = dirY * this.pace(DRIBBLE_POWER) + actor.vy * 0.45;
@@ -485,11 +486,16 @@ export class Match {
   }
 
   private pushBall(actor: Actor): void {
-    if (actor === this.shotIgnore && this.shotIgnoreTimer > 0) return;
-    const dx = this.ball.x - actor.x;
+        const dx = this.ball.x - actor.x;
     const dy = this.ball.y - actor.y;
     const dist = Math.hypot(dx, dy) || 0.0001;
     const reach = actor.r + this.ball.r + (actor.jump > 0 ? 14 : 0);
+    if (actor === this.shotIgnore) {
+      // Top vuran oyuncudan ayrılana kadar çarpışma yok.
+      const leaving = dx * this.ball.vx + dy * this.ball.vy >= 0;
+      if (this.shotIgnoreTimer > 0 && (dist < reach || !leaving)) return;
+      this.shotIgnore = null;
+    }
     if (dist >= reach) return;
     const nx = dx / dist;
     const ny = dy / dist;
@@ -605,6 +611,22 @@ export class Match {
     this.bounceCool = 0.08;
     this.fx = "bounce";
     this.fxPower = Math.min(1, Math.abs(speed) / 700);
+  }
+
+  private checkCorner(dt: number): void {
+    const near = this.pace(75);
+    const atX = this.ball.x < this.pitch.margin + near || this.ball.x > this.pitch.w - this.pitch.margin - near;
+    const atY = this.ball.y < this.pitch.margin + near || this.ball.y > this.pitch.h - this.pitch.margin - near;
+    if (this.state !== "play" || !atX || !atY) {
+      this.cornerTime = 0;
+      return;
+    }
+    this.cornerTime += dt;
+    if (this.cornerTime < 2.5) return;
+    this.cornerTime = 0;
+    this.resetKickoff();
+    this.banner = "Top sıkıştı, ortadan başla";
+    this.bannerTimer = 1.2;
   }
 
   private checkGoal(dt: number): void {
