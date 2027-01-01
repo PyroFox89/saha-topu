@@ -26,6 +26,9 @@ export function setSoundEnabled(on: boolean): void {
 }
 
 export function unlockAudio(): void {
+  // iPhone: sessiz anahtarı açıkken de oyun sesi çıksın (Safari 16.4+).
+  const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+  if (session) session.type = "playback";
   if (!audio) {
     const ctx = new AudioContext();
     audio = ctx;
@@ -36,7 +39,15 @@ export function unlockAudio(): void {
       clips.set(name, fetch(URLS[name]).then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b)));
     }
   }
-  if (audio.state === "suspended") void audio.resume();
+  // iOS arama veya arka plandan sonra "interrupted" durumuna da düşer.
+  if (audio.state !== "running") {
+    void audio.resume();
+    // Dokunma anında boş bir ses çalmak iOS'ta kilidi açar.
+    const silent = audio.createBufferSource();
+    silent.buffer = audio.createBuffer(1, 1, audio.sampleRate);
+    silent.connect(audio.destination);
+    silent.start();
+  }
 }
 
 function play(name: Name, volume = 1, keep?: (source: AudioBufferSourceNode) => void): void {

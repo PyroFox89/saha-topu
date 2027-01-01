@@ -68,7 +68,7 @@ const PUSH = 1.12;
 export function startGame(canvas: HTMLCanvasElement): void {
   const context = canvas.getContext("2d", { alpha: false, desynchronized: true });
   if (!context) throw new Error("Canvas 2D bağlamı açılamadı");
-  const ctx = context;
+  let ctx = context;
 
   const scoreEl = must("#score");
   const clockEl = must("#clock");
@@ -183,6 +183,9 @@ export function startGame(canvas: HTMLCanvasElement): void {
   const fanSprites = new Map<string, HTMLCanvasElement>();
   let cheerUntil = 0;
   const STEP = 1 / 60;
+  const layers: HTMLCanvasElement[] = [];
+  let layerKey = "";
+  let before: Vec[] = [];
 
   buildSquad();
   selectSize(squadSize);
@@ -194,7 +197,10 @@ export function startGame(canvas: HTMLCanvasElement): void {
   updateHud();
 
   window.addEventListener("resize", resize);
-  window.addEventListener("pointerdown", unlockAudio);
+  // Telefonlar sesi parmak kalkınca (touchend/click) açar; pointerdown yetmez.
+  for (const type of ["pointerdown", "pointerup", "touchend", "click"]) {
+    window.addEventListener(type, unlockAudio, { capture: true, passive: true });
+  }
   window.addEventListener("keydown", (event) => {
     unlockAudio();
     keys.add(event.key.toLowerCase());
@@ -585,14 +591,29 @@ export function startGame(canvas: HTMLCanvasElement): void {
     stepCarry += frameDt;
     let steps = 0;
     while (stepCarry >= STEP && steps < 4) {
+      before = [ball, ...actors].map(({ x, y }) => ({ x, y }));
       update(STEP);
       stepCarry -= STEP;
       steps += 1;
     }
     if (steps === 4) stepCarry = 0;
-    draw();
+    drawSmooth(stepCarry / STEP);
     if (state === "menu") stopCheer();
     requestAnimationFrame(loop);
+  }
+
+  // 90/120 Hz ekranlarda takılma olmasın: iki fizik adımı arası yumuşatılır.
+  function drawSmooth(alpha: number): void {
+    const bodies = [ball, ...actors];
+    const now = bodies.map(({ x, y }) => ({ x, y }));
+    bodies.forEach((body, i) => {
+      const from = before[i];
+      if (!from || Math.hypot(body.x - from.x, body.y - from.y) > 80 * pitchScale) return;
+      body.x = from.x + (body.x - from.x) * alpha;
+      body.y = from.y + (body.y - from.y) * alpha;
+    });
+    draw();
+    bodies.forEach((body, i) => Object.assign(body, now[i]));
   }
 
   function update(dt: number): void {
@@ -1294,8 +1315,8 @@ export function startGame(canvas: HTMLCanvasElement): void {
     else camX = clamp(camX, minX, maxX - viewW);
     if (viewH >= maxY - minY) camY = minY + (maxY - minY - viewH) / 2;
     else camY = clamp(camY, minY, maxY - viewH);
-    view.ox = -camX * scale;
-    view.oy = -camY * scale;
+    view.ox = Math.round(-camX * scale * view.dpr) / view.dpr;
+    view.oy = Math.round(-camY * scale * view.dpr) / view.dpr;
   }
 
   function draw(): void {
@@ -1308,8 +1329,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
     ctx.save();
     ctx.translate(ox, oy);
     ctx.scale(scale, scale);
-    drawStadium();
-    drawPitch();
+    drawBackground();
     drawBall();
     for (const actor of liveActors()) drawActor(actor);
     // Kaleler en son çizilir; içine giren top filenin arkasında görünür.
@@ -1337,7 +1357,38 @@ export function startGame(canvas: HTMLCanvasElement): void {
     };
   }
 
-  function drawStadium(): void {
+  // Saha ve tribün bir kez resme çizilir; her karede sadece o resim basılır.
+  function drawBackground(): void {
+    const pad = stadiumPad();
+    const w = PITCH.w + pad * 2;
+    const h = PITCH.h + pad * 2;
+    const scale = Math.min(view.scale * view.dpr, Math.sqrt(5_000_000 / (w * h)));
+    const key = `${pitchScale}:${scale}`;
+    if (key !== layerKey) {
+      layerKey = key;
+      const screen = ctx;
+      const camera = view;
+      for (let frame = 0; frame < 3; frame += 1) {
+        const layer = layers[frame] ?? document.createElement("canvas");
+        layer.width = Math.ceil(w * scale);
+        layer.height = Math.ceil(h * scale);
+        ctx = layer.getContext("2d", { alpha: false })!;
+        view = { scale, ox: pad * scale, oy: pad * scale, dpr: 1, width: layer.width, height: layer.height };
+        ctx.setTransform(scale, 0, 0, scale, pad * scale, pad * scale);
+        drawStadium(frame);
+        drawPitch();
+        layers[frame] = layer;
+      }
+      ctx = screen;
+      view = camera;
+    }
+    const now = performance.now();
+    if (state === "goal") cheerUntil = now + 2200;
+    const frame = now < cheerUntil ? 1 + (Math.floor(now / 150) % 2) : 0;
+    ctx.drawImage(layers[frame], -pad, -pad, layers[frame].width / scale, layers[frame].height / scale);
+  }
+
+  function drawStadium(frame: number): void {
     const pad = stadiumPad();
     const viewBox = visibleRect();
     const outerLeft = -pad;
@@ -1350,9 +1401,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
     ctx.fillRect(outerLeft + 18 * pitchScale, outerTop + 18 * pitchScale, outerRight - outerLeft - 36 * pitchScale, outerBottom - outerTop - 36 * pitchScale);
 
     const cell = 24 * pitchScale;
-    if (state === "goal") cheerUntil = performance.now() + 2200;
-    const now = performance.now();
-    const cheering = now < cheerUntil;
+    const cheering = frame > 0;
     const stand = 18 * pitchScale;
     const fanLeft = Math.max(outerLeft + stand, viewBox.left - cell);
     const fanTop = Math.max(outerTop + stand, viewBox.top - cell);
@@ -1369,7 +1418,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
         const ix = Math.round(x / cell);
         const iy = Math.round(y / cell);
         // Golde her taraftar farklı zamanda zıplar.
-        const jump = cheering ? Math.abs(Math.sin(now / 110 + ix * 1.7 + iy * 2.3)) * cell * 0.4 : 0;
+        const jump = cheering ? Math.abs(Math.sin(frame * 1.6 + ix * 1.7 + iy * 2.3)) * cell * 0.4 : 0;
         ctx.drawImage(fanSprite(fanColor(ix, iy), cheering), x, y - jump, cell, cell);
       }
     }
@@ -1504,7 +1553,10 @@ export function startGame(canvas: HTMLCanvasElement): void {
     const bot = top + PITCH.goalW;
     const front = 135 * pitchScale;
     const back = 88 * pitchScale;
-    const levels = 6;
+    const levels = 5;
+    const seen = visibleRect();
+    const reachX = PITCH.goalD + 90 * pitchScale;
+    if (mouthX < seen.left - reachX || mouthX > seen.right + reachX) return;
     const heightAt = (col: number) => front + (back - front) * (col / NET_COLS);
     const nodeAt = (row: number, col: number) => net[row * (NET_COLS + 1) + col];
 
@@ -1532,7 +1584,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
 
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
-    ctx.lineWidth = 1.3 * pitchScale;
+    ctx.lineWidth = Math.max(1.3 * pitchScale, 0.8 / view.scale);
     ctx.strokeStyle = "rgba(244,247,242,0.72)";
     fillFace(backFace, "rgba(8,18,14,0.55)");
     fillFace(side(0), "rgba(8,18,14,0.38)");
@@ -1725,7 +1777,7 @@ export function startGame(canvas: HTMLCanvasElement): void {
     ctx.lineTo(x + nx * r + ny * 7, y + ny * r - nx * 7);
     ctx.fill();
     if (actor.label) {
-      ctx.font = `700 ${26 * pitchScale}px Trebuchet MS, sans-serif`;
+      ctx.font = `700 ${Math.max(26 * pitchScale, 11 / view.scale)}px Trebuchet MS, sans-serif`;
       ctx.textAlign = "center";
       ctx.lineWidth = 5;
       ctx.strokeStyle = "rgba(0,0,0,0.55)";
@@ -1780,9 +1832,10 @@ export function startGame(canvas: HTMLCanvasElement): void {
   function resize(): void {
     sideways = window.innerHeight > window.innerWidth;
     app.classList.toggle("sideways", sideways);
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const width = sideways ? window.innerHeight : window.innerWidth;
     const height = sideways ? window.innerWidth : window.innerHeight;
+    // Telefonda net görüntü için 2x; büyük ekranlarda piksel sayısı sınırlanır.
+    const dpr = Math.min(window.devicePixelRatio || 1, 2, Math.max(1, Math.sqrt(2_600_000 / (width * height))));
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);
     canvas.style.width = `${width}px`;
