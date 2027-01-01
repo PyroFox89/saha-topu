@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#0b3d22" />
+    <title>Saha Topu</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="pitch" aria-label="Futbol sahası"></canvas>
+
+      <header class="hud" id="hud">
+        <div class="scoreboard">
+          <span class="team home" id="home-name">Sen</span>
+          <strong id="score">0 – 0</strong>
+          <span class="team away" id="away-name">Bot</span>
+        </div>
+        <div class="clock" id="clock">3:00</div>
+      </header>
+
+      <button type="button" class="menu-btn" id="btn-menu" aria-label="Bot ayarları" aria-expanded="false">
+        <span></span><span></span><span></span>
+      </button>
+      <div class="menu-panel hidden" id="menu-panel">
+        <p>Bot ayarları</p>
+        <label class="setting">
+          <input type="checkbox" id="bot-toggle-menu" checked />
+          <span>Bot rakip</span>
+        </label>
+        <label class="setting">
+          <input type="checkbox" id="keeper-toggle-menu" checked />
+          <span>Kaleciler</span>
+        </label>
+        <button type="button" id="btn-remove-bot">Botu kaldır</button>
+        <button type="button" id="btn-remove-keepers">Kalecileri kaldır</button>
+      </div>
+
+      <div class="touch-layer" id="touch-layer">
+        <div class="stick" id="stick" aria-label="Hareket çubuğu">
+          <div class="stick-knob" id="stick-knob"></div>
+        </div>
+        <div class="actions">
+          <button type="button" class="pad shoot" id="btn-shoot">
+            Güçlü
+            <small>Vuruş</small>
+          </button>
+          <button type="button" class="pad pass" id="btn-pass">
+            Hafif
+            <small>Vuruş</small>
+          </button>
+          <button type="button" class="pad sprint" id="btn-sprint">
+            Koş
+            <small>Basılı</small>
+          </button>
+        </div>
+      </div>
+
+      <div class="meters" id="meters">
+        <div class="meter">
+          <span>Şut</span>
+          <i><b id="shot-meter"></b></i>
+        </div>
+        <div class="meter">
+          <span>Sprint</span>
+          <i><b id="sprint-meter"></b></i>
+        </div>
+      </div>
+
+      <section class="overlay" id="overlay">
+        <div class="card">
+          <p class="eyebrow">Deneme sürümü · mobil</p>
+          <h1>Saha Topu</h1>
+          <p class="lead">
+            Takımını seç. Tek başına oyna veya oda koduyla aynı oyundaki rakibe karşı çık.
+          </p>
+          <ul class="rules">
+            <li><strong>Sol çubuk:</strong> koş, topa çarpınca top ilerler</li>
+            <li><strong>Güçlü vuruş:</strong> az basınca pas, çok basınca şut</li>
+            <li><strong>Hafif vuruş:</strong> topu kısa iter, sürmeye yarar</li>
+            <li><strong>Koş:</strong> basılı tutunca hızlanırsın, bırakınca bar dolar</li>
+            <li><strong>Üç nokta:</strong> botu veya kalecileri kaldır</li>
+            <li><strong>Oda kur:</strong> kodu rakibe söyle, o Katıl desin</li>
+          </ul>
+          <div class="menu-grid">
+            <div class="menu-side">
+              <p class="pick-label">Takım seç</p>
+              <div class="team-picks">
+                <button type="button" class="team-pick home selected" id="team-home">Mavi</button>
+                <button type="button" class="team-pick away" id="team-away">Kırmızı</button>
+              </div>
+              <p class="pick-label">Maç</p>
+              <div class="mode-picks" id="mode-picks">
+                <button type="button" class="mode-pick selected" data-size="1">1v1</button>
+                <button type="button" class="mode-pick" data-size="2">2v2</button>
+                <button type="button" class="mode-pick" data-size="3">3v3</button>
+                <button type="button" class="mode-pick" data-size="4">4v4</button>
+                <button type="button" class="mode-pick" data-size="5">5v5</button>
+                <button type="button" class="mode-pick" data-size="6">6v6</button>
+              </div>
+              <label class="setting">
+                <input type="checkbox" id="bot-toggle" checked />
+                <span>Bot rakip oynasın</span>
+              </label>
+              <label class="setting">
+                <input type="checkbox" id="keeper-toggle" checked />
+                <span>Kaleciler oynasın</span>
+              </label>
+            </div>
+            <div class="menu-side">
+              <button type="button" class="start" id="btn-start">Tek başına</button>
+              <button type="button" class="start secondary" id="btn-host">Oda kur</button>
+              <div class="join-row">
+                <input id="room-code" maxlength="4" placeholder="Oda kodu" autocomplete="off" />
+                <button type="button" class="start secondary" id="btn-join">Katıl</button>
+              </div>
+              <p class="lobby" id="lobby-status"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="overlay hidden" id="end-overlay">
+        <div class="card">
+          <p class="eyebrow" id="end-kicker">Maç bitti</p>
+          <h1 id="end-title">Berabere</h1>
+          <p class="lead" id="end-score">0 – 0</p>
+          <label class="setting">
+            <input type="checkbox" id="bot-toggle-end" checked />
+            <span>Bot rakip oynasın</span>
+          </label>
+          <label class="setting">
+            <input type="checkbox" id="keeper-toggle-end" checked />
+            <span>Kaleciler oynasın</span>
+          </label>
+          <button type="button" class="start" id="btn-again">Tekrar oyna</button>
+        </div>
+      </section>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

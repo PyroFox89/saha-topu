@@ -1,0 +1,26 @@
+{
+  "name": "saha-topu",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 43147",
+    "build": "tsc && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 43147",
+    "start": "tsx server/index.ts",
+    "server": "tsx server/index.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5"
+  },
+  "dependencies": {
+    "tsx": "^4.23.18",
+    "ws": "^8.23.4"
+  }
+}
